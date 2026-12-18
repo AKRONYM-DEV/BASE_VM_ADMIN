@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.3.0 — 2026-12-18
+
+- `oidc` : cœur OpenID Connect commun à ACM et ARP (Keycloak, Entra ID, Duo SSO). Formulaire validé (avec ou
+  sans rôle lecteur), requête d'autorisation PKCE (`reauth` : nouvelle authentification exigée), découverte,
+  échange du code, vérification du jeton d'identité (RS/PS/ES, iss, aud/azp, exp, iat, nonce, décalage 2 min),
+  attribution des rôles admin / lecteur par utilisateur ou groupe (chemins Keycloak compris). Aucun stockage :
+  configuration, secret et connexions en attente restent au produit.
+- Journal SSO : étapes communes (`STAGES`), motif lisible d'un refus de droits (`refusal_reason`) et diagnostic
+  des erreurs (`diagnose`) : codes OAuth du fournisseur (access_denied, invalid_client, invalid_grant…), horloge,
+  audience, émetteur, attributs absents, groupes, fournisseur injoignable, retour expiré.
+- Dépendance de ce seul module : `cryptography` (environnement Python des applications).
+
 ## 0.2.0 — 2026-12-18
 
 - `os_updates` : mises à jour Rocky Linux (dnf) reprises d'ACM et d'ARP. Recherche avec dépôts rafraîchis et
