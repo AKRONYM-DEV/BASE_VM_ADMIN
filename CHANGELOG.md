@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.5.0 — 2026-12-19
+
+- **Appliance commune ACM / ARP** (`appliance/`, `docs/appliance.md`) : une seule OVA vSphere (ESXi 7.0+, vmx-17)
+  installable sans Internet, avec les kits hors ligne des deux produits. Produit choisi au déploiement (propriété
+  OVF `vm.role`) ou à la console ; un seul produit par VM : disque de sauvegarde, compte d'administration et
+  suppression de l'autre produit au premier démarrage, puis assistant du produit (inchangé).
+- `construire-ova.sh` (hôte KVM : libvirt ou qemu) assemble ARP et ACM aux étiquettes choisies ; chaque produit
+  fournit son `appliance/kit.sh` (RPM, wheels, OpenBao, assistant), partagé avec sa propre OVA.
+- Propriétés OVF : produit, réseau commun (`vm.*`), puis celles de chaque produit lues dans son `appliance/ovf.py`.
+
 ## 0.4.0 — 2026-12-18
 
 - `support` : support et diagnostic local repris d'ACM et d'ARP (code identique à 90 %). Moteur commun
