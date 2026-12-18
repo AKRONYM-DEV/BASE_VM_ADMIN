@@ -1,0 +1,47 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Outils
+        run: sudo apt-get install -y -qq putty-tools openssh-client >/dev/null
+      - name: Recuperation du depot (SHA-256)
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git init -q --object-format=sha256 .
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth=1 "https://github.com/$REPO" "+$GITHUB_REF:refs/remotes/origin/ci"
+          git checkout -q --detach refs/remotes/origin/ci
+      - name: Tests
+        run: python3 -m unittest discover -s tests -v
+
+  rocky:
+    runs-on: ubuntu-24.04
+    container: docker.io/rockylinux/rockylinux:10
+    steps:
+      - name: Paquets Rocky
+        run: dnf -y -q install git python3 openssh openssh-server openssh-clients shadow-utils >/dev/null
+      - name: Recuperation du depot (SHA-256)
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p /src && cd /src
+          git init -q --object-format=sha256 .
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth=1 "https://github.com/$REPO" "+$GITHUB_REF:refs/remotes/origin/ci"
+          git checkout -q --detach refs/remotes/origin/ci
+      - name: Tests (compte non privilegie)
+        run: |
+          useradd -m ci && chown -R ci: /src
+          runuser -u ci -- bash -c 'cd /src && python3 -m unittest discover -s tests -v'
