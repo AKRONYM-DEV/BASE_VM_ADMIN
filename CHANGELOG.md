@@ -1,5 +1,21 @@
 # Journal des versions
 
+## 0.2.0 — 2026-12-18
+
+- `os_updates` : mises à jour Rocky Linux (dnf) reprises d'ACM et d'ARP. Recherche avec dépôts rafraîchis et
+  3 essais (dnf occupé, réseau pas prêt au démarrage), avis de sécurité (`security` vaut `None` et
+  `security_error` est renseigné s'ils sont illisibles), noyau concerné ; état JSON écrit atomiquement.
+  Mise à jour complète ou sécurité seule en unité transitoire, avec étapes préalables fournies par le produit
+  (ex. mode maintenance), redémarrage nécessaire, nouvelle recherche ; redémarrage différé de 10 secondes.
+- `cortex` : agent Cortex XDR. Contrôle de l'archive avant tout (fichiers ordinaires, chemins relatifs, un .rpm au
+  nom sûr et un cortex.conf, tailles bornées, rpm -K), extraction dans un dossier 0700, installation
+  (`/etc/panw/cortex.conf` puis `rpm -i`/`-U`) en unité transitoire, état (paquets, services, cytool, journal).
+  `version` vaut « version-release ».
+- `dns_tool` : outil DNS (serveur au choix, UDP/TCP, récursion ou autorité, DNS sur HTTPS), bibliothèque et
+  commande JSON.
+- `system` : commandes, unités transitoires, fin de journal, empreintes, écriture atomique.
+- Mode `dev=True` (tests des produits sans root) : ni rpm, ni dnf, ni systemd.
+
 ## 0.1.1 — 2026-12-18
 
 - Comptes de service : une règle sudo limitée à une commande (ex. `rpadmin ALL=(root) NOPASSWD: /usr/local/sbin/rpadmin-helper *`)

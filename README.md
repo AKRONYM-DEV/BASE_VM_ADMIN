@@ -9,8 +9,12 @@ l'autre est écrit, testé et corrigé une seule fois ici, puis embarqué par ch
 |---|---|---|
 | `base_vm_admin/ssh_admin.py` | Inventaire de l'accès SSH (sshd effectif, comptes, mots de passe, sudo, clés autorisées, connexions et échecs), constats classés avec correction, ajout/retrait de clés, durcissement « clé uniquement » avec garde-fou anti-blocage | root, via l'outil privilégié du produit ; Python standard, sortie JSON |
 | `base_vm_admin/sshkeys.py` | Paire de clés ed25519 générée pour un administrateur, remise une fois : OpenSSH et PuTTY (.ppk v3) | compte de service de l'application ; rien n'est conservé |
+| `base_vm_admin/os_updates.py` | Mises à jour Rocky Linux : recherche avec avis de sécurité, mise à jour complète ou sécurité en tâche de fond, redémarrage nécessaire, redémarrage | root, importé par l'outil privilégié du produit |
+| `base_vm_admin/cortex.py` | Agent Cortex XDR : contrôle strict de l'archive (.rpm + cortex.conf), extraction, installation, état | root, importé par l'outil privilégié du produit |
+| `base_vm_admin/dns_tool.py` | Outil DNS : serveur au choix, UDP/TCP, récursion ou autorité, DNS sur HTTPS | tout compte ; bibliothèque ou commande JSON |
+| `base_vm_admin/system.py` | Commandes, unités systemd transitoires, journaux, empreintes | utilisé par les modules ci-dessus |
 
-Python 3.9+, bibliothèque standard uniquement, `ssh-keygen` (openssh). Testé sous Ubuntu et Rocky Linux 10.
+Python 3.9+, bibliothèque standard uniquement ; `ssh-keygen` (openssh), `dnf`, `rpm`, `systemd-run` selon les modules. Testé sous Ubuntu et Rocky Linux 10.
 
 ## Intégration dans un produit
 

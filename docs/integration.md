@@ -12,3 +12,16 @@
    (même clé publique posée partout, même durcissement).
 5. **Fichier de durcissement** : propre au produit (`/etc/ssh/sshd_config.d/00-<produit>-hardening.conf`), passé
    à `harden`.
+
+## Mises à jour, Cortex, DNS (0.2.0)
+
+Modules importés par l'outil root du produit (paquet `base_vm_admin` chargé depuis la copie figée) :
+
+- **Mises à jour** : `os_updates.check(état)`, `status(état, journal, unité)`,
+  `start_upgrade(portée, unité, journal, commande_de_recherche, before=[...], busy_units=[...])`,
+  `reboot(journal, busy_units)`. Le produit garde son orchestration : mode maintenance (étapes `before`),
+  verrou du cluster, noms d'unités et chemins (ex. ACM `acm-os-upgrade`, ARP `rpadmin-os-upgrade`).
+- **Cortex** : `cortex.check(archive, sha256, dossier)`, `start_install(dossier, unité, journal)`,
+  `status(dossier, unité, journal)`. Le dépôt de l'archive (envoi HTTP, transfert au pair) reste au produit.
+- **DNS** : `dns_tool.lookup(...)` dans l'application, ou `python3 -I dns_tool.py NOM TYPE SERVEUR PORT udp|tcp 1|0`.
+- Les erreurs présentables sont des `system.TaskError` (`cortex.CortexError` en dérive) : message prêt à afficher.
