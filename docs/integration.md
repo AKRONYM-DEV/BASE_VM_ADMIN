@@ -25,3 +25,18 @@ Modules importés par l'outil root du produit (paquet `base_vm_admin` chargé de
   `status(dossier, unité, journal)`. Le dépôt de l'archive (envoi HTTP, transfert au pair) reste au produit.
 - **DNS** : `dns_tool.lookup(...)` dans l'application, ou `python3 -I dns_tool.py NOM TYPE SERVEUR PORT udp|tcp 1|0`.
 - Les erreurs présentables sont des `system.TaskError` (`cortex.CortexError` en dérive) : message prêt à afficher.
+
+## SSO OpenID Connect (0.3.0)
+
+`oidc` tourne dans l'application (pas dans l'outil root). Le produit garde :
+
+- la **configuration** et le **secret client** (ACM : PostgreSQL et chiffrement OpenBao ; ARP : settings.json
+  répliqué) ;
+- les **connexions en attente** : `authorization_request()` donne l'URL et les valeurs ; le produit conserve
+  `digest(state)`, `digest(binding)`, `nonce`, `verifier` 10 minutes, pose `binding` en cookie, et au retour
+  contrôle `valid_state()` puis compare les empreintes ;
+- les **sessions**, cookies et pages.
+
+Échange : `exchange_code(config, secret, code, verifier, nonce, redirect_uri)` -> revendications vérifiées ;
+`authorized()` -> (utilisateur, rôle). Journal SSO : une ligne par étape (`STAGES`), motif d'erreur, et
+`diagnose(motif)` affiché à côté pour l'administrateur.
