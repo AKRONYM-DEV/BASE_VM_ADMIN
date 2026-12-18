@@ -109,6 +109,29 @@ class Keys(unittest.TestCase):
         with self.assertRaises(sa.SshError):
             sa.key_remove("admin", res["fingerprint"])
 
+    def test_service_key_is_protected(self):
+        service = 'command="/usr/local/libexec/gate",from="192.0.2.2",restrict ' + keypair(comment="peer")
+        path = Path(self.tmp.name, "home/admin/.ssh/authorized_keys")
+        path.parent.mkdir(parents=True)
+        path.write_text(service + "\n")
+        k = sa.parse_key(service)
+        self.assertTrue(k["forced"])
+        self.assertFalse(sa.parse_key(keypair())["forced"])
+        with self.assertRaises(sa.SshError) as e:
+            sa.key_remove("admin", k["fingerprint"])
+        self.assertIn("commande forcée", str(e.exception))
+        self.assertEqual(path.read_text().strip(), service)
+
+    def test_sudo_users_ignores_restricted_rules(self):
+        sudoers = Path(self.tmp.name, "etc/sudoers.d")
+        sudoers.mkdir(parents=True)
+        (sudoers / "svc").write_text("rpadmin ALL=(root) NOPASSWD: /usr/local/sbin/rpadmin-helper *\n")
+        (sudoers / "adm").write_text("julien ALL=(ALL) NOPASSWD: ALL\nbob ALL=(ALL:ALL) ALL\nDefaults env_reset\n")
+        users = sa.sudo_users()
+        self.assertIn("julien", users)
+        self.assertIn("bob", users)
+        self.assertNotIn("rpadmin", users)
+
     def test_refused(self):
         for user, key, msg in (("admin", "pas une clé", "invalide"), ("admin", keypair("rsa", 2048), "trop courte"),
                                ("inconnu", keypair(), "compte inconnu"), ("Bad;user", keypair(), "invalide")):
@@ -123,7 +146,10 @@ class Keys(unittest.TestCase):
         f = "/etc/ssh/sshd_config.d/00-test-hardening.conf"
         target = Path(self.tmp.name, f.lstrip("/"))
         no_key = [{"name": "admin", "login": True, "sudo": True, "keys": [], "password": "défini"}]
-        with_key = [dict(no_key[0], keys=[{"type": "ssh-ed25519"}])]
+        with_key = [dict(no_key[0], keys=[{"type": "ssh-ed25519", "fingerprint": "SHA256:x"}])]
+        service_only = [dict(no_key[0], keys=[{"type": "ssh-ed25519", "fingerprint": "SHA256:x", "forced": True}])]
+        with mock.patch.object(sa, "_dev_accounts", return_value=service_only), self.assertRaises(sa.SshError):
+            sa.harden("on", f, force=True)
         with mock.patch.object(sa, "_dev_accounts", return_value=no_key), self.assertRaises(sa.SshError) as e:
             sa.harden("on", f)
         self.assertIn("aucun compte d'administration", str(e.exception))

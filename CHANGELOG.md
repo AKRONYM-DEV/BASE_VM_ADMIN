@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.1.1 — 2026-12-18
+
+- Comptes de service : une règle sudo limitée à une commande (ex. `rpadmin ALL=(root) NOPASSWD: /usr/local/sbin/rpadmin-helper *`)
+  ne fait plus un administrateur ; seules les règles `ALL` comptent.
+- Clés à commande forcée (`command="…"`) marquées `forced` : elles ne comptent pas comme clé d'administrateur pour
+  le garde-fou du durcissement, et `key-remove` refuse de les retirer (clé d'un outil, ex. lien entre nœuds ARP).
+
 ## 0.1.0 — 2026-12-18
 
 - Module SSH : inventaire (`sshd -T`, comptes avec shell ou clés, état du mot de passe, sudo, clés autorisées
