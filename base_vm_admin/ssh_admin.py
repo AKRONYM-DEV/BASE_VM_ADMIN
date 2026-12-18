@@ -114,7 +114,9 @@ def sudo_users():
             with open(path, encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
-                    m = re.match(r"^([a-z_][a-z0-9_-]*)\s+\S+\s*=", line)
+                    # Seules les règles « tout autoriser » font un administrateur : une règle limitée à une
+                    # commande (compte de service, ex. rpadmin -> rpadmin-helper) n'en fait pas un.
+                    m = re.match(r"^([a-z_][a-z0-9_-]*)\s+\S+\s*=\s*(?:\([^)]*\)\s*)?(?:\w+:\s*)*ALL\s*$", line)
                     if m and m.group(1) not in ("Defaults", "root"):
                         users.add(m.group(1))
         except OSError:
@@ -130,7 +132,7 @@ def parse_key(line):
     tokens = line.split()
     idx = next((i for i, t in enumerate(tokens) if t in KEY_TYPES), None)
     if idx is None or idx + 1 >= len(tokens):
-        return {"type": "?", "line": line[:80], "fingerprint": "", "bits": 0, "comment": "", "options": "",
+        return {"type": "?", "line": line[:80], "fingerprint": "", "bits": 0, "comment": "", "options": "", "forced": False,
                 "managed": False}
     ktype, blob = tokens[idx], tokens[idx + 1]
     comment = " ".join(tokens[idx + 2:])
@@ -139,7 +141,12 @@ def parse_key(line):
     bits = int(parts[0]) if code == 0 and parts and parts[0].isdigit() else 0
     return {"type": ktype, "bits": bits, "fingerprint": parts[1] if code == 0 and len(parts) > 1 else "",
             "comment": comment[:120], "options": " ".join(tokens[:idx])[:120],
-            "managed": comment.startswith(MANAGED_TAG)}
+            "managed": comment.startswith(MANAGED_TAG), "forced": is_forced(tokens[:idx])}
+
+
+def is_forced(options):
+    """Clé de service : commande forcée (command="…"), pas une connexion interactive d'administrateur."""
+    return any(o.startswith("command=") for o in ",".join(options).split(","))
 
 
 def authorized_keys(home):
@@ -188,6 +195,10 @@ def accounts(shadow, sudo):
 
 
 # -------------------------------------------------------------------------------------------- constats
+def admin_keys(account):
+    return [k for k in account["keys"] if k["fingerprint"] and not k.get("forced")]
+
+
 def finding(level, title, fix=""):
     return {"level": level, "title": title, "fix": fix}
 
@@ -253,7 +264,7 @@ def findings_for(conf, accts, events, hardening_file):
     if failed > 200:
         f.append(finding("warn", f"{failed} échecs de connexion SSH en 30 jours",
                          "Restreindre SSH aux réseaux d'administration (pare-feu) et passer en « clé uniquement »."))
-    admins_with_keys = [a["name"] for a in accts if a["sudo"] and a["name"] != "root" and a["keys"]]
+    admins_with_keys = [a["name"] for a in accts if a["sudo"] and a["name"] != "root" and admin_keys(a)]
     if not admins_with_keys:
         f.append(finding("warn", "Aucun compte d'administration (sudo) n'a de clé SSH",
                          "Générer une clé pour un compte d'admin avant tout durcissement."))
@@ -354,9 +365,12 @@ def key_remove(user, fingerprint):
     if p is None:
         raise SshError("compte inconnu")
     lines = _current_lines(p)
-    kept = [l for l in lines if (parse_key(l) or {}).get("fingerprint") != fingerprint]
-    if len(kept) == len(lines):
+    target = [k for k in map(parse_key, lines) if k and k.get("fingerprint") == fingerprint]
+    if not target:
         raise SshError("clé introuvable")
+    if any(k["forced"] for k in target):
+        raise SshError("clé de service à commande forcée : non retirée ici (elle sert à un outil, pas à un administrateur)")
+    kept = [l for l in lines if (parse_key(l) or {}).get("fingerprint") != fingerprint]
     _write_keys(p, kept)
     return {"ok": True, "removed": len(lines) - len(kept)}
 
@@ -369,7 +383,7 @@ def harden(state, path, force=False):
     target = P(path)
     if state == "on":
         accts = accounts(shadow_states(), sudo_users()) if not DEV else _dev_accounts()
-        admins = [a["name"] for a in accts if a["sudo"] and a["name"] != "root" and a["login"] and a["keys"]]
+        admins = [a["name"] for a in accts if a["sudo"] and a["name"] != "root" and a["login"] and admin_keys(a)]
         if not admins:
             raise SshError("aucun compte d'administration (sudo) n'a de clé SSH : connexion impossible après le "
                            "durcissement. Générer d'abord une clé pour un compte d'admin.")
