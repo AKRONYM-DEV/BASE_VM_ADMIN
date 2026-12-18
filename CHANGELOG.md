@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.4.0 — 2026-12-18
+
+- `support` : support et diagnostic local repris d'ACM et d'ARP (code identique à 90 %). Moteur commun
+  (`Support`) : dossiers sûrs sous /run, mode debug borné (30 min, temps monotone et heure murale), archive avec
+  commandes communes en lecture seule, journaux bornés, masquage prudent (union des règles des deux produits),
+  rapport de constats, capture PCAP (interface, filtre BPF validé par tcpdump, 1/5/15 min, 100 Mio,
+  enregistrements complets), fichiers prêts expirant après 1 h, commande `main()` (actions, `get`, workers).
+- `Profile` : ce qui reste au produit — nom et version, dossier, unités, commande, groupe lecteur de l'interface
+  (ACM) ou fichiers réservés à root (ARP), commandes, journaux, fichiers, paquets, services surveillés, constats
+  et ajouts propres (réplication, coffre, VRRP, certificats…).
+- Constats communs enrichis : SELinux (mode, refus AVC), NTP, unités en échec nommées, disques ≥ 90 %, paquets
+  absents (requis / facultatifs), services surveillés inactifs, vTPM.
+
 ## 0.3.0 — 2026-12-18
 
 - `oidc` : cœur OpenID Connect commun à ACM et ARP (Keycloak, Entra ID, Duo SSO). Formulaire validé (avec ou
