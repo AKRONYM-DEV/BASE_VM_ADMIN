@@ -40,3 +40,11 @@ Modules importés par l'outil root du produit (paquet `base_vm_admin` chargé de
 Échange : `exchange_code(config, secret, code, verifier, nonce, redirect_uri)` -> revendications vérifiées ;
 `authorized()` -> (utilisateur, rôle). Journal SSO : une ligne par étape (`STAGES`), motif d'erreur, et
 `diagnose(motif)` affiché à côté pour l'administrateur.
+
+## Support et diagnostic (0.4.0)
+
+Le produit garde un `support.py` court : un `Profile` (nom, dossier `/run/<produit>-support`, préfixe des unités,
+commande qui relance ce fichier, groupe lecteur éventuel, commandes, journaux, fichiers, paquets, services,
+constats et ajouts propres) et `main(Support(profil), sys.argv[1:])`. Les pages et le transport (socket système
+d'ACM, helper d'ARP) restent au produit. `Bundle` (passé au crochet `extra`) offre `probe()`, `command()`,
+`add_text()` (masquage appliqué), `findings` et `outputs`.
