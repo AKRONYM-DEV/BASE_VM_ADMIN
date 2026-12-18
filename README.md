@@ -26,3 +26,8 @@ socle, et l'OVA fonctionne hors ligne. Voir [docs/integration.md](docs/integrati
 ## Versions
 
 Une étiquette `vX.Y.Z` par version ; [CHANGELOG.md](CHANGELOG.md).
+
+## Appliance commune
+
+`appliance/` fabrique une OVA unique pour ACM et ARP (produit choisi au déploiement, un seul par VM, sans
+Internet chez le client) : voir [docs/appliance.md](docs/appliance.md).

@@ -1,0 +1,26 @@
+# Appliance AKRONYM : choix du produit (ACM ou ARP) sur la console (tty1) au premier demarrage,
+# puis lancement de l'assistant du produit choisi. Une seule fois.
+[Unit]
+Description=Appliance AKRONYM - choix du produit (ACM ou ARP)
+After=systemd-user-sessions.service plymouth-quit-wait.service vmtoolsd.service NetworkManager.service
+Before=getty@tty1.service
+Conflicts=getty@tty1.service
+ConditionPathExists=!/etc/akronym-appliance/produit
+
+[Service]
+Type=idle
+ExecStart=/usr/local/sbin/akronym-choix-produit
+# Abandon (Ctrl+C) : console de connexion ; produit choisi : son assistant prend la console.
+ExecStopPost=-/bin/sh -c 'test -e /etc/akronym-appliance/produit || systemctl --no-block start getty@tty1.service'
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+KillMode=process
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
