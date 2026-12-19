@@ -176,9 +176,22 @@ correspondant et confirmer le téléchargement. La signature de la release du pr
 
 ### Assistant final, réseau et sauvegardes
 
-- Le socle ne formate **aucun disque** sur une Rocky déjà installée, ne modifie pas `/etc/fstab` et ne
-  supprime pas de kit ou de clé concernant un autre produit. Préparer séparément un volume de sauvegarde
-  si souhaité (`/var/backups/rpadmin` pour ARP, `/var/backups/akronym-cm` pour ACM) avant de poursuivre.
+- Le socle propose un **disque dédié aux sauvegardes facultatif** après la préparation du kit. Le choix
+  par défaut est `0` (aucun formatage, disque système ou volume existant conservé). Il n'affiche comme
+  candidats que les disques entiers accessibles, sans partition, montage, dépendance bloc ni signature
+  détectable (y compris LVM, RAID et systèmes de fichiers). Les disques amovibles ou en lecture seule
+  sont exclus. Taille, modèle et numéro de série sont affichés lorsqu'ils sont disponibles.
+- Pour préparer un disque, sélectionner son numéro puis saisir le texte de confirmation exact, par exemple
+  `FORMATER /dev/sdb`. Cela peut détruire toute donnée présente sur ce disque, même sans signature
+  identifiable : **ne sélectionner qu'un disque neuf réservé aux sauvegardes**. Le socle contrôle de
+  nouveau son identité et son état avant écriture ; il refuse un groupe LVM, montage ou répertoire de
+  sauvegarde déjà utilisé. Ni effacement forcé de signature ni acceptation automatique d'un écrasement.
+- Après confirmation, LVM et XFS sont configurés comme dans l'OVA, avec montage persistant dans
+  `/etc/fstab` : `rpadmin/sauvegardes` sous `/var/backups/rpadmin` ou
+  `vg_sauvegarde/sauvegardes` sous `/var/backups/akronym-cm`. Si le choix est annulé, aucun disque
+  n'est modifié. Si une étape LVM échoue ou est interrompue, vérifier l'état des volumes et de fstab avant
+  de relancer : aucune suppression/réinitialisation automatique d'un volume partiellement créé.
+  Le socle ne supprime pas de kit ou de clé d'un autre produit sur une Rocky déjà installée.
 - Les assistants actuels des produits configurent le réseau définitif (ils peuvent remplacer les
   profils NetworkManager Ethernet), le nom d'hôte et les mots de passe. Ne pas les lancer dans un
   pseudo-terminal SSH : une connexion peut être coupée. Si l'installateur a été lancé sur une console

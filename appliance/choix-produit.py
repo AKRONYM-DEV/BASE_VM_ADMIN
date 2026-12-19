@@ -20,6 +20,7 @@ import pwd
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import sys
@@ -88,15 +89,148 @@ def data_disk(lsblk_json):
     return empty[0]['name'] if len(empty) == 1 else None
 
 
+def empty_disk_rows(lsblk_json):
+    """Candidats structurellement vides d'après lsblk ; aucun disque système/partitionné/monté."""
+    devices = json.loads(lsblk_json).get('blockdevices')
+    if not isinstance(devices, list) or not all(isinstance(d, dict) for d in devices):
+        raise ValueError('Inventaire des disques invalide.')
+    result = []
+    for disk in devices:
+        name = str(disk.get('name', ''))
+        number = str(disk.get('maj:min', ''))
+        if (disk.get('type') != 'disk' or not re.fullmatch(r'/dev/[A-Za-z0-9_.-]+', name)
+                or name.startswith(('/dev/sr', '/dev/loop', '/dev/zram', '/dev/ram'))
+                or not re.fullmatch(r'[0-9]+:[0-9]+', number)
+                or disk.get('ro') not in (False, 0) or disk.get('rm') not in (False, 0)
+                or disk.get('children') or disk.get('fstype') or disk.get('pttype') or disk.get('pkname')
+                or 'mountpoints' not in disk or any(disk.get('mountpoints') or [])):
+            continue
+        if not isinstance(disk.get('size'), int) or disk['size'] <= 0:
+            continue
+        result.append(disk)
+    return result
+
+
+def probe_empty_disk(disk):
+    """Sondes en lecture seule : identité bloc, absence de dépendances et de signatures."""
+    name, number = disk['name'], disk['maj:min']
+    sysdev = Path('/sys/dev/block') / number
+    if not sysdev.is_dir() or any((sysdev / 'holders').iterdir()) or any((sysdev / 'slaves').iterdir()):
+        return None
+    # Une tentative d'ouverture exclusive, sans écrire, écarte notamment un périphérique occupé.
+    fd = os.open(name, os.O_RDONLY | os.O_EXCL | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISBLK(info.st_mode) or f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}' != number:
+            return None
+    finally:
+        os.close(fd)
+    signatures = json.loads(capture(('wipefs', '--no-act', '--json', '--output', 'TYPE', '--', name)))
+    if signatures.get('signatures') != []:
+        return None
+    try:
+        sequence = (sysdev / 'diskseq').read_text(encoding='ascii').strip()
+    except FileNotFoundError:
+        sequence = ''
+    return {**disk, 'diskseq': sequence}
+
+
+def available_backup_disks():
+    """Ne proposer que des disques entiers sans signature détectable ; en cas de doute, les exclure."""
+    capture(('udevadm', 'settle', '--timeout=10'))
+    raw = capture(('lsblk', '--json', '--paths', '--bytes', '--tree', '--output',
+                   'NAME,TYPE,SIZE,MODEL,SERIAL,WWN,MAJ:MIN,RO,RM,FSTYPE,PTTYPE,MOUNTPOINTS,PKNAME'))
+    eligible = []
+    for disk in empty_disk_rows(raw):
+        try:
+            checked = probe_empty_disk(disk)
+            if checked is not None:
+                eligible.append(checked)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            continue
+    return eligible
+
+
+def disk_identity(disk):
+    """Comparer aussi la taille et les identifiants matériels, pas seulement le nom /dev/sdX."""
+    return tuple(disk.get(key) for key in ('name', 'maj:min', 'size', 'model', 'serial', 'wwn', 'diskseq'))
+
+
+def check_backup_target(product):
+    """Refuser de remplacer un volume, un montage ou un répertoire déjà utilisé."""
+    p = PRODUCTS[product]
+    mount = Path(p['mount'])
+    if mount.is_symlink() or (mount.exists() and (not mount.is_dir() or any(mount.iterdir()))):
+        raise RuntimeError(f'{mount} existe et n’est pas un répertoire vide.')
+    for options in ((), ('--fstab',)):
+        result = subprocess.run(('findmnt', *options, '--noheadings', '--mountpoint', str(mount)),
+                                capture_output=True, text=True, timeout=15, env=ENV)
+        if result.returncode != 1 or result.stdout.strip() or result.stderr.strip():
+            raise RuntimeError(f'{mount} est déjà monté/déclaré ou son état ne peut pas être vérifié.')
+    groups = capture(('vgs', '--noheadings', '-o', 'vg_name'))
+    if p['vg'] in groups.split():
+        raise RuntimeError(f'Le groupe LVM {p["vg"]} existe déjà.')
+
+
+def describe_disk(disk):
+    def human(value):
+        # Les valeurs matériel proviennent du noyau ; neutraliser les caractères de contrôle.
+        return ''.join(c if c.isprintable() else '?' for c in str(value or '—')).strip()
+    return (f"{disk['name']} — {disk['size'] / (1024 ** 3):.1f} Gio — "
+            f"{human(disk.get('model'))} — série : {human(disk.get('serial'))}")
+
+
+def choose_backup_disk(product):
+    """Choix explicite sur Rocky déjà installée, jamais de sélection ou de formatage par défaut."""
+    try:
+        check_backup_target(product)
+        disks = available_backup_disks()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        print(f'Impossible de proposer un disque de sauvegarde : {exc}. Aucun disque ne sera formaté.')
+        return None
+    if not disks:
+        print('Aucun disque éligible sans signature détectable. Aucun disque ne sera formaté.')
+        return None
+    print('\nDisque dédié aux sauvegardes (facultatif)')
+    print('Les disques système, partitionnés, montés, occupés ou portant une signature sont exclus.')
+    print('  0. Aucun disque (conserver le stockage existant)')
+    for index, disk in enumerate(disks, 1):
+        print(f'  {index}. {describe_disk(disk)}')
+    while True:
+        answer = input('Sélection du disque [0] : ').strip()
+        if answer in ('', '0'):
+            return None
+        if answer.isascii() and answer.isdecimal() and len(answer) <= 8 and 1 <= int(answer) <= len(disks):
+            disk = disks[int(answer) - 1]
+            break
+        print('Sélection invalide.')
+    print(f'ATTENTION : sélectionner {describe_disk(disk)} initialise ce disque en LVM/XFS.')
+    print('Toute donnée éventuellement présente, même sans signature détectable, peut être perdue.')
+    expected = f'FORMATER {disk["name"]}'
+    if input(f'Pour confirmer, saisir exactement « {expected} » : ').strip() != expected:
+        print('Confirmation absente : aucun disque ne sera formaté.')
+        return None
+    return disk
+
+
+def verify_backup_disk(product, selected):
+    """Rejouer les sondes au moment du formatage ; ne jamais substituer un autre disque."""
+    if not isinstance(selected, dict):
+        raise RuntimeError('Disque non sélectionné par l’assistant.')
+    check_backup_target(product)
+    current = [disk for disk in available_backup_disks() if disk_identity(disk) == disk_identity(selected)]
+    if len(current) != 1:
+        raise RuntimeError('Le disque sélectionné a changé ou n’est plus disponible/vide. Formatage annulé.')
+    return current[0]['name']
+
+
 def plan(product, disk, direct=False):
     """Commandes de préparation (argv), dans l'ordre ; sans le disque, pas de volume de sauvegarde."""
     p = PRODUCTS[product]
-    if direct and disk:
-        raise ValueError('Installation directe : aucun disque ne peut être formaté.')
     lv = f"/dev/{p['vg']}/{p['lv']}"
     steps = []
     if disk:
-        steps += [('pvcreate', '-y', disk), ('vgcreate', p['vg'], disk),
+        steps += [('pvcreate', disk) if direct else ('pvcreate', '-y', disk), ('vgcreate', p['vg'], disk),
                   ('lvcreate', '-y', '-l', '100%FREE', '-n', p['lv'], p['vg']), ('mkfs.xfs', '-q', lv),
                   ('install', '-d', '-m', '0750', p['mount'])]
     steps += [('useradd', '-m', '-G', 'wheel', '-c', p['gecos'], p['account']), ('passwd', '-l', p['account']),
@@ -106,12 +240,14 @@ def plan(product, disk, direct=False):
     return steps, (f"{lv} {p['mount']} xfs defaults,nofail 0 0\n" if disk else None)
 
 
-def run(argv):
+def run(argv, *, noninteractive=False):
     print('  $ ' + ' '.join(argv), flush=True)
-    subprocess.run(argv, check=True, env=ENV)
+    subprocess.run(argv, check=True, env=ENV, stdin=subprocess.DEVNULL if noninteractive else None)
 
 
 def apply(product, disk, direct=False):
+    if direct and disk is not None:
+        disk = verify_backup_disk(product, disk)
     steps, fstab = plan(product, disk, direct=direct)
     for argv in steps:
         if argv[0] == 'useradd':
@@ -120,7 +256,11 @@ def apply(product, disk, direct=False):
                 continue                      # relance après un arrêt : compte déjà créé
             except KeyError:
                 pass
-        run(argv)
+        if direct and argv[0] == 'pvcreate':
+            # Aucun -y/-ff : une signature imprévue ne doit jamais pouvoir être confirmée.
+            run(argv, noninteractive=True)
+        else:
+            run(argv)
         if argv[0] == 'install' and fstab:
             with open('/etc/fstab', 'a', encoding='ascii') as handle:
                 handle.write(fstab)
@@ -457,7 +597,7 @@ def main(argv):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--hors-ligne', action='store_true')
     mode.add_argument('--installation-directe', action='store_true',
-                      help='Rocky déjà installé : réseau existant, aucun disque formaté.')
+                      help='Rocky déjà installé : réseau existant, disque de sauvegarde facultatif sur confirmation.')
     parser.add_argument('--base-actualise', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     direct = args.installation_directe
@@ -509,7 +649,7 @@ def main(argv):
         sys.exit('Kit non disponible, aucun disque ou compte modifié.')
     disk = None
     if direct:
-        print('Installation directe : aucune détection ni préparation automatique des disques.')
+        disk = choose_backup_disk(product)
         print('Attention : l’assistant du produit demandera les paramètres réseau définitifs ; utiliser la console locale.')
     else:
         lsblk = subprocess.run(('lsblk', '-J', '-p', '-o', 'NAME,TYPE,FSTYPE,RO'), capture_output=True, text=True,

@@ -159,10 +159,13 @@ class Choice(unittest.TestCase):
         self.assertIsNone(fstab)
         self.assertFalse(any(c[0] in ('pvcreate', 'vgcreate', 'lvcreate', 'mkfs.xfs', 'mount', 'rm') for c in commands))
         self.assertIn(('systemctl', 'enable', 'arp-premier-demarrage.service'), commands)
-        with self.assertRaises(ValueError):
-            self.choice.plan('ARP', '/dev/sdb', direct=True)
+        selected, fstab = self.choice.plan('ARP', '/dev/sdb', direct=True)
+        self.assertEqual(selected[0], ('pvcreate', '/dev/sdb'))
+        self.assertIn(('mkfs.xfs', '-q', '/dev/rpadmin/sauvegardes'), selected)
+        self.assertFalse(any(c[0] == 'rm' for c in selected))
+        self.assertIn('/var/backups/rpadmin', fstab)
 
-    def test_direct_bootstrap_skips_ovf_network_and_disks(self):
+    def test_direct_bootstrap_skips_ovf_network_and_asks_about_disks(self):
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
                 patch.object(self.choice.os, 'geteuid', return_value=0), \
@@ -175,12 +178,14 @@ class Choice(unittest.TestCase):
                 patch.object(self.choice, 'bundled', return_value=True), \
                 patch.object(self.choice.pwd, 'getpwnam', side_effect=KeyError), \
                 patch.object(self.choice, 'data_disk') as disk, \
+                patch.object(self.choice, 'choose_backup_disk', return_value=None) as choose, \
                 patch.object(self.choice, 'apply', return_value=0) as apply:
             args = ['--installation-directe', '--produit', 'ARP']
             self.assertEqual(self.choice.main(args), 0)
             ovf.assert_not_called()
             network.assert_not_called()
             disk.assert_not_called()
+            choose.assert_called_once_with('ARP')
             refresh.assert_called_once_with(args)
             product.assert_called_once_with('ARP')
             apply.assert_called_once_with('ARP', None, direct=True)
@@ -252,6 +257,86 @@ class Choice(unittest.TestCase):
             for origin, expected in (('/dev/ttyS0', True), ('/dev/pts/3', False)):
                 with patch.dict(self.choice.os.environ, {'SUDO_TTY': origin}):
                     self.assertEqual(self.choice.local_console(), expected)
+
+
+
+class BackupDisk(unittest.TestCase):
+    def setUp(self):
+        self.choice = load('choix-produit')
+        self.empty = {'name': '/dev/sdb', 'type': 'disk', 'size': 20*1024**3, 'model': 'Virtual disk',
+                      'serial': 'disk-b', 'wwn': None, 'maj:min': '8:16', 'ro': False, 'rm': False,
+                      'fstype': None, 'pttype': None, 'mountpoints': [None], 'pkname': None, 'diskseq': '10'}
+
+    def test_inventory_excludes_used_and_system_disks(self):
+        variations = [{'name': '/dev/sda', 'children': [{'type': 'part', 'mountpoints': ['/']}]},
+                      {'name': '/dev/sdc', 'fstype': 'xfs'}, {'name': '/dev/sdd', 'pttype': 'gpt'},
+                      {'name': '/dev/sde', 'mountpoints': ['/boot']}, {'name': '/dev/sdf', 'mountpoints': ['[SWAP]']},
+                      {'name': '/dev/sdg', 'fstype': 'LVM2_member'}, {'name': '/dev/sdh', 'ro': True},
+                      {'name': '/dev/sdi', 'rm': True}, {'name': '/dev/loop0'}, {'name': '/dev/sdj', 'type': 'mpath'},
+                      {'name': '/dev/sdk', 'pkname': '/dev/sda'}, {'name': '/dev/sdl', 'size': 0}]
+        rows = [self.empty] + [dict(self.empty, **changes) for changes in variations]
+        self.assertEqual(self.choice.empty_disk_rows(json.dumps({'blockdevices': rows})), [self.empty])
+
+    def test_probe_errors_and_signatures_excluded(self):
+        others = [dict(self.empty, name='/dev/sdc'), dict(self.empty, name='/dev/sdd')]
+        with patch.object(self.choice, 'capture', side_effect=['', json.dumps({'blockdevices': [self.empty, *others]})]), \
+                patch.object(self.choice, 'probe_empty_disk', side_effect=[self.empty, None, OSError('busy')]):
+            self.assertEqual(self.choice.available_backup_disks(), [self.empty])
+
+    def test_default_and_confirmation_are_explicit(self):
+        with patch.object(self.choice, 'check_backup_target'), \
+                patch.object(self.choice, 'available_backup_disks', return_value=[self.empty]):
+            for answers in ([''], ['0'], ['1', 'OUI'], ['1', 'FORMATER /dev/sdc']):
+                with patch('builtins.input', side_effect=answers):
+                    self.assertIsNone(self.choice.choose_backup_disk('ARP'))
+            with patch('builtins.input', side_effect=['99', '1', 'FORMATER /dev/sdb']):
+                self.assertEqual(self.choice.choose_backup_disk('ARP'), self.empty)
+
+    def test_recheck_refuses_changed_disk_or_existing_target(self):
+        for current in ([], [dict(self.empty, serial='replacement')], [dict(self.empty, diskseq='11')]):
+            with patch.object(self.choice, 'check_backup_target'), \
+                    patch.object(self.choice, 'available_backup_disks', return_value=current), \
+                    patch.object(self.choice, 'run') as command:
+                with self.assertRaises(RuntimeError):
+                    self.choice.apply('ARP', self.empty, direct=True)
+                command.assert_not_called()
+        with patch.object(self.choice, 'check_backup_target', side_effect=RuntimeError('VG exists')), \
+                patch.object(self.choice, 'available_backup_disks') as scan:
+            self.assertIsNone(self.choice.choose_backup_disk('ARP'))
+            scan.assert_not_called()
+        with patch.object(self.choice, 'check_backup_target'), \
+                patch.object(self.choice, 'available_backup_disks', return_value=[self.empty]):
+            self.assertEqual(self.choice.verify_backup_disk('ACM', self.empty), '/dev/sdb')
+            with self.assertRaises(RuntimeError):
+                self.choice.verify_backup_disk('ACM', '/dev/sdb')
+
+    def test_target_existing_data_mount_and_group_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mount = Path(folder) / 'backup'
+            mount.mkdir()
+            p = dict(self.choice.PRODUCTS['ARP'], mount=str(mount))
+            with patch.dict(self.choice.PRODUCTS, {'ARP': p}), \
+                    patch.object(self.choice.subprocess, 'run') as result, \
+                    patch.object(self.choice, 'capture', return_value='  rpadmin\n'):
+                (mount/'existing').write_text('data')
+                with self.assertRaises(RuntimeError):
+                    self.choice.check_backup_target('ARP')
+                result.assert_not_called()
+                (mount/'existing').unlink()
+                result.return_value = subprocess.CompletedProcess(['findmnt'], 0, stdout='mounted', stderr='')
+                with self.assertRaises(RuntimeError):
+                    self.choice.check_backup_target('ARP')
+                result.return_value = subprocess.CompletedProcess(['findmnt'], 1, stdout='', stderr='')
+                with self.assertRaises(RuntimeError):
+                    self.choice.check_backup_target('ARP')
+
+    def test_confirmation_does_not_allow_automatic_pvcreate_yes(self):
+        with patch.object(self.choice, 'verify_backup_disk', return_value='/dev/sdb') as check, \
+                patch.object(self.choice, 'run', side_effect=RuntimeError('stop before real write')) as command:
+            with self.assertRaises(RuntimeError):
+                self.choice.apply('ARP', self.empty, direct=True)
+            check.assert_called_once_with('ARP', self.empty)
+            command.assert_called_once_with(('pvcreate', '/dev/sdb'), noninteractive=True)
 
 
 

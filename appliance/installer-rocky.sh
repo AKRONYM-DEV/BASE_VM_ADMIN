@@ -20,7 +20,8 @@ Installation universelle AKRONYM sur Rocky Linux 10 x86_64 (serveur ou VM neuve)
 --produit NOM           Preselection facultative du produit ; menu dynamique sinon.
 --help                  Affiche cette aide sans modification.
 
-Aucun disque n'est initialise et le reseau actuel est conserve pour le telechargement.
+Disque de sauvegarde facultatif : selection et confirmation explicites avant tout formatage.
+Le reseau actuel est conserve pour le telechargement.
 Le produit choisi demandera ensuite ses parametres reseau definitifs sur la console locale.
 Internet requis : aucun kit embarque sur une Rocky neuve. Une seule interface Ethernet connectee,
 sans topologie reseau complexe (VLAN, bond, pont dans l'OS invite).
@@ -60,13 +61,13 @@ for account in arpadmin acmadmin rpadmin acm; do
     if getent passwd "$account" >/dev/null; then die "Compte existant detecte : $account. Utiliser une nouvelle VM."; fi
 done
 systemctl is-active --quiet NetworkManager || die 'NetworkManager doit etre actif et le reseau configure.'
-printf '\nSocle AKRONYM %s : preparation de Rocky Linux 10 (aucun formatage).\n' "$version"
+printf '\nSocle AKRONYM %s : preparation de Rocky Linux 10 (disque de sauvegarde facultatif).\n' "$version"
 printf 'Le produit choisi modifiera ensuite son reseau definitif : prevoir un acces console hors SSH.\n'
 read -r -p 'Continuer sur ce serveur dedie neuf ? Taper OUI : ' answer
 [[ $answer == OUI ]] || die 'Installation annulee.'
-# Paquets du kickstart commun, sans outils VMware, ni partitionnement. DNF conserve les depots de la VM.
+# Paquets du kickstart commun, sans outils VMware ; LVM/XFS pour le disque de sauvegarde facultatif. DNF conserve les depots de la VM.
 dnf -y install ca-certificates git python3 python3-pip openssl openssh-clients openssh-server curl tar \
-    createrepo_c firewalld chrony policycoreutils sudo
+    createrepo_c firewalld chrony policycoreutils sudo lvm2 xfsprogs util-linux
 [[ $(getenforce) == Enforcing ]] || die 'SELinux Enforcing requis. Corriger la configuration de Rocky.'
 if ! systemctl is-active --quiet firewalld; then
     # Ne pas mettre en route un pare-feu depuis une session distante sans visibilite console.
