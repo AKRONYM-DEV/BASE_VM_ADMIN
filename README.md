@@ -30,4 +30,10 @@ Une étiquette `vX.Y.Z` par version ; [CHANGELOG.md](CHANGELOG.md).
 ## Appliance commune
 
 `appliance/` fabrique une OVA unique pour ACM et ARP (produit choisi au déploiement, un seul par VM, sans
-Internet chez le client) : voir [docs/appliance.md](docs/appliance.md).
+Internet chez le client). Avec des clés publiques de signature embarquées, le premier démarrage actualise le
+catalogue depuis BASE_VM_ADMIN public, puis propose une release signée du dépôt privé choisi (clé SSH de
+déploiement propre à la VM). Pas de jeton GitHub embarqué. Voir [docs/appliance.md](docs/appliance.md).
+
+Sur une Rocky Linux 10 x86_64 neuve (Proxmox, KVM, Hyper-V, physique…), utiliser
+`appliance/installer-rocky.sh --signataires FICHIER` depuis une release authentifiée : même catalogue,
+mêmes clés de déploiement, sans OVA ni outils VMware, avec choix facultatif d’un disque de sauvegarde. En réinstallation, l’ancien disque ARP/ACM peut être détecté, consulté en lecture seule et remonté sans formatage (OVA ou Rocky). Voir [installation directe](docs/appliance.md#installation-directe-sur-rocky-linux).

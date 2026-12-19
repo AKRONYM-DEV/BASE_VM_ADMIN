@@ -1,5 +1,32 @@
 # Journal des versions
 
+## 0.6.0
+
+- **Restauration par import HTTPS au premier démarrage** : réception temporaire de l’archive chiffrée
+  avec filtre source IPv4/CIDR facultatif, code de réception unique, contrôle de taille et empreinte SHA-256, puis
+  authentification native sur la console. Disque de sauvegarde neuf facultatif. Aucun serveur
+  de réception permanent, aucune clé de déchiffrement envoyée au navigateur.
+
+- **Réinstallation avec conservation du disque de sauvegarde (OVA / Rocky)** : détection du volume
+  LVM ARP/ACM, inventaire des archives en XFS lecture seule sans rejeu du journal, confirmation
+  explicite et remontage persistant sans formatage. Sélection de l’archive et lancement du moteur
+  de restauration du produit dès le premier démarrage (kit compatible), sans assistant neuf ; prise en charge des anciens PV sur partition dédiée.
+- La sélection et la confirmation de tout nouveau disque de sauvegarde sont aussi requises sur l'OVA.
+
+- **Installation directe sur Rocky Linux 10 x86_64** : `appliance/installer-rocky.sh` (Proxmox, KVM,
+  Hyper-V ou serveur physique), même catalogue et mêmes kits signés, sans VMware. Disque de sauvegarde LVM/XFS facultatif,
+  sélection et confirmation explicites, revalidation avant formatage ; réseau existant conservé par le socle. Assistant final du produit sur console graphique ou série.
+
+- Premier démarrage en ligne facultatif : réseau DHCP ou OVF, recherche de la dernière étiquette stable du
+  socle public et chargement de son sélecteur signé (catalogue extensible). L'OVA embarquée reste le secours.
+- Distribution des produits privés : clé SSH Ed25519 générée sur chaque VM et réutilisée par ARP/ACM ;
+  déclaration manuelle en lecture seule sur le dépôt GitHub du produit, test d'accès, canal stable ou bêta.
+- Installation en ligne uniquement depuis une étiquette Git annotée et signée par un signataire de confiance
+  embarqué à la fabrication (`--signataires`), vérification avant extraction/exécution ; empreinte d'hôte
+  GitHub épinglée. Les autres kits restent en place tant que le kit sélectionné n'est pas prêt.
+- Choix hors ligne explicite dans l'OVF, confirmation avant repli sur le kit embarqué, ajout d'un produit au
+  catalogue central sans changement du descripteur OVF générique (choix à la console).
+
 ## 0.5.0 — 2026-12-19
 
 - **Appliance commune ACM / ARP** (`appliance/`, `docs/appliance.md`) : une seule OVA vSphere (ESXi 7.0+, vmx-17)
