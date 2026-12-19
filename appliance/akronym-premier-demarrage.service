@@ -1,7 +1,7 @@
-# Appliance AKRONYM : choix du produit (ACM ou ARP) sur la console (tty1) au premier demarrage,
+# Appliance AKRONYM : catalogue et choix du produit sur la console (tty1) au premier demarrage,
 # puis lancement de l'assistant du produit choisi. Une seule fois.
 [Unit]
-Description=Appliance AKRONYM - choix du produit (ACM ou ARP)
+Description=Appliance AKRONYM - catalogue et choix du produit
 After=systemd-user-sessions.service plymouth-quit-wait.service vmtoolsd.service NetworkManager.service
 Before=getty@tty1.service
 Conflicts=getty@tty1.service

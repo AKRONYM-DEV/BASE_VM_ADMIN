@@ -2,32 +2,50 @@
 """Appliance AKRONYM : choix du produit au premier démarrage (console tty1, root).
 
 Produit lu dans la propriété OVF « vm.role » (vCenter) ; sinon demandé sur la console (ESXi seul). Ensuite :
+  - si des signataires sont embarqués, catalogue public puis version du produit privé, vérifiés ;
   - disque de sauvegarde (second disque, vide) préparé comme dans l'OVA du produit : volume LVM, XFS, montage ;
   - compte d'administration du produit (arpadmin ou acmadmin, sudo), verrouillé : l'assistant du produit lui
     donne son mot de passe ;
   - kit, assistant et version de l'autre produit supprimés : un seul produit par VM ;
   - assistant du produit choisi activé et lancé (réseau, puis installation dans le navigateur).
 
-    akronym-choix-produit [--produit ARP|ACM]
+    akronym-choix-produit [--produit NOM] [--hors-ligne]
 """
+import argparse
+import ipaddress
 import json
 import os
 from pathlib import Path
 import pwd
+import re
+import shlex
+import shutil
 import subprocess
+import tempfile
 import sys
 from xml.etree import ElementTree
 
 DONE = Path('/etc/akronym-appliance/produit')
+CONFIG = DONE.parent
+SIGNERS = CONFIG / 'signataires-versions'
+BASE_VERSION = CONFIG / 'base.version'
+KNOWN_HOSTS = CONFIG / 'github_known_hosts'
+BASE_URL = 'https://github.com/AKRONYM-DEV/BASE_VM_ADMIN.git'
+TAG = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.(0|[1-9][0-9]*))?')
+# Cle d'hote GitHub.com publiee par GitHub (Ed25519). Pas de ssh-keyscan / TOFU.
+GITHUB_HOST_KEY = 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+
 OVF_NS = '{http://schemas.dmtf.org/ovf/environment/1}'
 ENV = {'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin', 'LANG': 'C.UTF-8'}
 PRODUCTS = {
     'ARP': {'title': 'ARP - AKRONYM Reverse Proxy (reverse proxy Nginx redondé, exposé)',
+            'repository': 'REVERSE-PROXY', 'checkout': 'ARP', 'key': '/root/.ssh/arp_deploy',
             'kit': '/opt/arp-kit', 'service': 'arp-premier-demarrage.service', 'account': 'arpadmin',
             'gecos': 'Administrateur ARP', 'vg': 'rpadmin', 'lv': 'sauvegardes', 'mount': '/var/backups/rpadmin',
             'files': ('/usr/local/sbin/arp-premier-demarrage', '/usr/sbin/arp-installer',
                       '/etc/systemd/system/arp-premier-demarrage.service', '/etc/arp-kit.version')},
     'ACM': {'title': 'ACM - AKRONYM Certificate Manager (certificats et PKI, interne)',
+            'repository': 'ACM', 'checkout': 'ACM', 'key': '/root/.ssh/acm_deploy',
             'kit': '/opt/akronym-cm-kit', 'service': 'acm-premier-demarrage.service', 'account': 'acmadmin',
             'gecos': 'Administrateur ACM', 'vg': 'vg_sauvegarde', 'lv': 'sauvegardes',
             'mount': '/var/backups/akronym-cm',
@@ -36,17 +54,19 @@ PRODUCTS = {
 }
 
 
-def ovf_role(xml_text):
-    """Produit de la propriété OVF vm.role (ARP ou ACM), sinon None (« à choisir à la console »)."""
+def ovf_properties(xml_text):
+    """Propriétés OVF, sans interprétation en code ou commandes shell."""
     try:
         root = ElementTree.fromstring(xml_text)
     except ElementTree.ParseError:
-        return None
-    for item in root.iter(f'{OVF_NS}Property'):
-        if item.get(f'{OVF_NS}key') == 'vm.role':
-            value = (item.get(f'{OVF_NS}value') or '').strip().upper()
-            return value if value in PRODUCTS else None
-    return None
+        return {}
+    return {item.get(f'{OVF_NS}key'): (item.get(f'{OVF_NS}value') or '').strip()
+            for item in root.iter(f'{OVF_NS}Property')}
+
+
+def ovf_role(xml_text):
+    value = ovf_properties(xml_text).get('vm.role', '').upper()
+    return value if value in PRODUCTS else None
 
 
 def read_ovf():
@@ -69,7 +89,6 @@ def data_disk(lsblk_json):
 def plan(product, disk):
     """Commandes de préparation (argv), dans l'ordre ; sans le disque, pas de volume de sauvegarde."""
     p = PRODUCTS[product]
-    other = PRODUCTS['ACM' if product == 'ARP' else 'ARP']
     lv = f"/dev/{p['vg']}/{p['lv']}"
     steps = []
     if disk:
@@ -77,7 +96,8 @@ def plan(product, disk):
                   ('lvcreate', '-y', '-l', '100%FREE', '-n', p['lv'], p['vg']), ('mkfs.xfs', '-q', lv),
                   ('install', '-d', '-m', '0750', p['mount'])]
     steps += [('useradd', '-m', '-G', 'wheel', '-c', p['gecos'], p['account']), ('passwd', '-l', p['account']),
-              ('rm', '-rf', '--', other['kit'], *other['files']),
+              *[('rm', '-rf', '--', other['kit'], *other['files'], other['key'], other['key'] + '.pub')
+                for name, other in PRODUCTS.items() if name != product],
               ('systemctl', 'daemon-reload'), ('systemctl', 'enable', p['service'])]
     return steps, (f"{lv} {p['mount']} xfs defaults,nofail 0 0\n" if disk else None)
 
@@ -110,15 +130,273 @@ def apply(product, disk):
     run(('systemctl', '--no-block', 'start', PRODUCTS[product]['service']))
 
 
-def ask():
+def capture(argv, *, env=ENV, timeout=30):
+    """Commande non interactive avec délai borné. Aucun secret dans les arguments."""
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
+    if result.returncode:
+        raise RuntimeError((result.stderr or result.stdout or f'code {result.returncode}').strip()[-400:])
+    return result.stdout
+
+
+def trust_configured():
+    try:
+        return any(line.strip() and not line.lstrip().startswith('#')
+                   for line in SIGNERS.read_text(encoding='ascii').splitlines())
+    except (OSError, UnicodeError):
+        return False
+
+
+def version_key(tag):
+    m = TAG.fullmatch(tag)
+    if not m:
+        raise ValueError(f'Version invalide : {tag}')
+    return tuple(map(int, m.groups()[:3])) + (int(m[4] is None), int(m[4] or 0))
+
+
+def release_tags(output, beta=False):
+    """Uniquement des refs tags (ni branche, ni commit arbitraire, ni nom de ref dangereux)."""
+    tags = []
+    for line in output.splitlines():
+        _, sep, ref = line.partition('\t')
+        if sep and ref.startswith('refs/tags/'):
+            tag = ref[len('refs/tags/'):]
+            if TAG.fullmatch(tag) and bool('-beta.' in tag) == beta:
+                tags.append(tag)
+    return sorted(set(tags), key=version_key, reverse=True)
+
+
+def git_env(key=None):
+    env = dict(ENV, HOME='/root', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
+               GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='https:ssh')
+    if key:
+        env['GIT_SSH_COMMAND'] = ('ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes '
+                                  '-o ConnectTimeout=10 -o StrictHostKeyChecking=yes '
+                                  '-o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 '
+                                  '-o UserKnownHostsFile=' + shlex.quote(str(KNOWN_HOSTS))
+                                  + ' -i ' + shlex.quote(str(key)))
+    return env
+
+
+def git(*args, key=None, timeout=30):
+    return capture(('git', *args), env=git_env(key), timeout=timeout)
+
+
+def latest_tag(url, key=None, beta=False):
+    tags = release_tags(git('ls-remote', '--tags', '--refs', url, key=key), beta)
+    if not tags:
+        raise RuntimeError('Aucune version publiée sur ce canal.')
+    return tags[0]
+
+
+def clone_verified(url, tag, target, key=None, timeout=300):
+    """Ne pas extraire ni exécuter de code avant la vérification d'une release SSH signée."""
+    version_key(tag)
+    ref = 'refs/tags/' + tag
+    git('clone', '--no-checkout', '--single-branch', '--depth=1', '--branch', tag,
+        '--', url, str(target), key=key, timeout=timeout)
+    # Un tag léger n'a pas de signature. Le nom interne empêche de renommer un ancien tag signé.
+    annotation = git('-C', str(target), 'cat-file', 'tag', ref)
+    if f'tag {tag}' not in annotation.split('\n\n', 1)[0].splitlines():
+        raise RuntimeError('Le nom de la version signée est différent de la référence.')
+    if '-----BEGIN SSH SIGNATURE-----' not in annotation.splitlines():
+        raise RuntimeError('La release doit porter une signature SSH.')
+    git('-C', str(target), '-c', 'gpg.format=ssh', '-c', 'gpg.ssh.program=/usr/bin/ssh-keygen',
+        '-c', f'gpg.ssh.allowedSignersFile={SIGNERS}', 'verify-tag', ref)
+    if git('-C', str(target), 'show', ref + ':VERSION').strip() != tag[1:]:
+        raise RuntimeError('VERSION ne correspond pas à la version signée.')
+    git('-C', str(target), 'checkout', '--detach', ref)
+    return target
+
+
+def configure_network(props):
+    """Configurer le réseau AVANT GitHub, uniquement sur l'unique NIC de l'OVA."""
+    rows = capture(('nmcli', '-t', '--escape', 'no', '-f', 'DEVICE,TYPE', 'device', 'status')).splitlines()
+    devices = [line.rsplit(':', 1)[0] for line in rows if line.endswith(':ethernet')]
+    if len(devices) != 1:
+        raise RuntimeError('Impossible de déterminer l’interface réseau unique.')
+    device = devices[0]
+    address = props.get('vm.ip', '')
+    gateway = props.get('vm.gateway', '')
+    dns = props.get('vm.dns_servers', '')
+    if any((address, gateway, dns)):
+        if not all((address, gateway, dns)):
+            raise ValueError('Réseau statique incomplet : IPv4/CIDR, passerelle, DNS requis.')
+        interface = ipaddress.IPv4Interface(address)
+        if '/' not in address or ipaddress.IPv4Address(gateway) not in interface.network:
+            raise ValueError('Adresse CIDR ou passerelle invalide.')
+        servers = ' '.join(str(ipaddress.IPv4Address(ip)) for ip in dns.split())
+        # Profil temporaire dédié : le produit reconfigurera proprement son réseau dans son assistant.
+        subprocess.run(('nmcli', 'connection', 'delete', 'akronym-bootstrap'), env=ENV,
+                       capture_output=True, timeout=10)
+        capture(('nmcli', 'connection', 'add', 'type', 'ethernet', 'ifname', device,
+                 'con-name', 'akronym-bootstrap', 'connection.autoconnect', 'no',
+                 'ipv4.method', 'manual', 'ipv4.addresses', str(interface),
+                 'ipv4.gateway', gateway, 'ipv4.dns', servers))
+        capture(('nmcli', '--wait', '10', 'connection', 'up', 'akronym-bootstrap'))
+    else:
+        capture(('nmcli', '--wait', '15', 'device', 'connect', device), timeout=20)
+
+
+def prepare_network(props):
+    """DHCP ou paramètres OVF ; un échec ne bloque pas une installation embarquée."""
+    try:
+        configure_network(props)
+        return True
+    except (ValueError, RuntimeError, subprocess.SubprocessError, OSError) as exc:
+        print(f'Réseau initial indisponible : {exc}')
+    if input('Configurer une IPv4 statique pour accéder à GitHub ? [o/N] : ').strip().upper() != 'O':
+        return False
+    try:
+        configure_network({'vm.ip': input('IPv4/CIDR : ').strip(),
+                           'vm.gateway': input('Passerelle : ').strip(),
+                           'vm.dns_servers': input('DNS (séparés par des espaces) : ').strip()})
+        return True
+    except (ValueError, RuntimeError, subprocess.SubprocessError, OSError) as exc:
+        print(f'Réseau indisponible : {exc}. Mode hors ligne.')
+        return False
+
+
+def refresh_base(argv):
+    """Charger le sélecteur d'une version stable signée plus récente, sans écraser le secours embarqué."""
+    try:
+        current = 'v' + BASE_VERSION.read_text(encoding='ascii').strip()
+        tag = latest_tag(BASE_URL)
+        if version_key(tag) <= version_key(current):
+            print(f'Socle : {current}, aucune mise à jour plus récente.')
+            return
+        with tempfile.TemporaryDirectory(prefix='akronym-base-', dir='/run') as work:
+            checkout = clone_verified(BASE_URL, tag, Path(work) / 'source', timeout=60)
+            script = checkout / 'appliance/choix-produit.py'
+            if not script.is_file() or script.is_symlink():
+                raise RuntimeError('Sélecteur absent de la release.')
+            compile(script.read_bytes(), str(script), 'exec')
+            print(f'Socle {tag} vérifié : ouverture du catalogue actualisé.', flush=True)
+            # Une fois lancé, ne pas relancer l'ancien sélecteur automatiquement après une erreur
+            # (le nouveau sélecteur a pu commencer la préparation du disque et des comptes).
+            result = subprocess.run((sys.executable, '-I', str(script), '--base-actualise', *argv), env=ENV)
+            raise SystemExit(result.returncode)
+    except (OSError, ValueError, SyntaxError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f'Mise à jour du socle impossible : {exc}. Catalogue embarqué conservé.', flush=True)
+
+
+def bundled(name):
+    p = PRODUCTS[name]
+    return (Path(p['kit']) / p['checkout'] / 'appliance/kit.sh').is_file()
+
+
+def deploy_key(name):
+    p = PRODUCTS[name]
+    key = Path(p['key'])
+    key.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key.parent.chmod(0o700)
+    # Ne jamais écraser une clé déjà déclarée dans GitHub, y compris après un abandon.
+    if not key.exists():
+        machine = Path('/etc/machine-id').read_text(encoding='ascii').strip()[:12]
+        capture(('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', f'{name.lower()}-{machine}', '-f', str(key)))
+    key.chmod(0o600)
+    public = capture(('ssh-keygen', '-y', '-f', str(key))).strip()
+    if not public.startswith('ssh-ed25519 '):
+        raise RuntimeError('Clé de déploiement non Ed25519.')
+    pubfile = key.with_suffix('.pub')
+    pubfile.write_text(public + '\n', encoding='ascii')
+    pubfile.chmod(0o644)
+    capture(('restorecon', '-R', str(key.parent)))
+    return key, public
+
+
+def restore_assistant(p, backup):
+    """Rétablir les fichiers de l'assistant embarqué si la construction du kit échoue."""
+    for index, value in enumerate(p['files']):
+        path, saved = Path(value), backup / str(index)
+        path.unlink(missing_ok=True)
+        if saved.exists() or saved.is_symlink():
+            shutil.copy2(saved, path, follow_symlinks=False)
+            subprocess.run(('restorecon', str(path)), check=False, env=ENV)
+
+
+def prepare_kit(name, url, tag, key):
+    """Télécharger un produit vérifié et préparer son kit AVANT toute suppression d'un autre kit."""
+    p = PRODUCTS[name]
+    kit = Path(p['kit'])
+    with tempfile.TemporaryDirectory(prefix='.akronym-kit-', dir=kit.parent) as work:
+        work = Path(work)
+        staged = work / 'kit'
+        staged.mkdir(mode=0o755)
+        checkout = clone_verified(url, tag, staged / p['checkout'], key)
+        script = checkout / 'appliance/kit.sh'
+        if not script.is_file() or script.is_symlink():
+            raise RuntimeError('Cette version ne propose pas de kit compatible avec l’appliance.')
+        offline = staged / 'hors-ligne'
+        offline.mkdir(mode=0o755)
+        backup = work / 'assistant'
+        backup.mkdir()
+        for index, value in enumerate(p['files']):
+            path = Path(value)
+            if path.exists() or path.is_symlink():
+                shutil.copy2(path, backup / str(index), follow_symlinks=False)
+        old = work / 'ancien'
+        try:
+            subprocess.run(('bash', str(script), str(offline), 'installer'), check=True, env=ENV, timeout=3600)
+            if not all(Path(f).exists() for f in p['files']):
+                raise RuntimeError('Kit incomplet : assistant ou service absent.')
+            if kit.exists():
+                kit.rename(old)
+            staged.rename(kit)
+        except (OSError, RuntimeError, subprocess.SubprocessError, KeyboardInterrupt):
+            if old.exists() and not kit.exists():
+                old.rename(kit)
+            restore_assistant(p, backup)
+            raise
+        # Le clone ne contient jamais la clé privée, qui reste sous /root/.ssh.
+        subprocess.run(('restorecon', '-R', str(kit)), check=False, env=ENV)
+        print(f'{name} {tag} : kit vérifié et préparé.', flush=True)
+
+
+def get_product_online(name):
+    """Garder la même clé de déploiement que le produit utilisera ensuite pour les mises à jour."""
+    p = PRODUCTS[name]
+    repository = p['repository']
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+', repository):
+        raise RuntimeError('Nom de dépôt invalide.')
+    url = f'git@github.com:AKRONYM-DEV/{repository}.git'
+    key, public = deploy_key(name)
+    CONFIG.mkdir(mode=0o755, exist_ok=True)
+    KNOWN_HOSTS.write_text(GITHUB_HOST_KEY + '\n', encoding='ascii')
+    KNOWN_HOSTS.chmod(0o644)
+    print(f'\nAjouter la clé publique sur https://github.com/AKRONYM-DEV/{repository}/settings/keys')
+    print('Settings > Deploy keys > Add deploy key (ne pas cocher Allow write access).')
+    print(f'Titre conseillé : {name.lower()}-{Path("/etc/machine-id").read_text(encoding="ascii").strip()[:12]}')
+    print(f'\n{public}\n', flush=True)
+    channel = input('Canal : [S]table (défaut), [B]êta : ').strip().upper()
+    while True:
+        action = input('Entrée pour tester l’accès au dépôt, H pour hors ligne / annuler : ').strip().upper()
+        if action == 'H':
+            return False
+        try:
+            tag = latest_tag(url, key=key, beta=channel == 'B')
+            print(f'Version proposée : {tag}')
+            if input(f'Télécharger et préparer {name} {tag} ? [O/N] : ').strip().upper() != 'O':
+                return False
+            prepare_kit(name, url, tag, key)
+            return True
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+            print(f'Accès ou installation de la release impossible : {exc}', flush=True)
+
+
+def ask(online=False):
+    names = [name for name in PRODUCTS if online or bundled(name)]
+    if not names:
+        raise RuntimeError('Aucun produit installable.')
     print('\nAppliance AKRONYM : produit à installer sur cette VM (un seul par VM)\n')
-    for index, (name, p) in enumerate(PRODUCTS.items(), 1):
-        print(f'  {index}. {p["title"]}')
+    for index, name in enumerate(names, 1):
+        p = PRODUCTS[name]
+        status = 'kit embarqué ou GitHub' if online and bundled(name) else 'GitHub' if online else 'kit embarqué'
+        print(f'  {index}. {p["title"]} ({status})')
     while True:
         answer = input('\nNuméro ou nom du produit : ').strip().upper()
-        product = {'1': 'ARP', '2': 'ACM'}.get(answer, answer)
-        if product in PRODUCTS:
-            confirm = input(f'Installer {product} ? L’autre produit sera supprimé de cette VM. Taper {product} '
+        product = dict((str(i), name) for i, name in enumerate(names, 1)).get(answer, answer)
+        if product in names:
+            confirm = input(f'Installer {product} ? Les autres kits seront supprimés après préparation. Taper {product} '
                             'pour confirmer : ').strip().upper()
             if confirm == product:
                 return product
@@ -131,14 +409,42 @@ def main(argv):
     if DONE.exists():
         print(f'Produit déjà choisi : {DONE.read_text().strip()}.')
         return 0
-    if argv[:1] == ['--produit'] and len(argv) == 2 and argv[1].upper() in PRODUCTS:
-        product = argv[1].upper()
+    parser = argparse.ArgumentParser(description='Appliance AKRONYM')
+    parser.add_argument('--produit')
+    parser.add_argument('--hors-ligne', action='store_true')
+    parser.add_argument('--base-actualise', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    xml = read_ovf()
+    props = ovf_properties(xml)
+    online = not args.hors_ligne and props.get('vm.catalogue') != 'Hors ligne' and trust_configured()
+    if online and not args.base_actualise:
+        print('Recherche du socle AKRONYM public…', flush=True)
+        online = prepare_network(props)
+        if online:
+            refresh_base(argv)
+    elif not online:
+        reason = ' (aucun signataire configuré)' if not trust_configured() else ''
+        print(f'Mode hors ligne{reason} : les kits embarqués restent utilisables.', flush=True)
+    product = args.produit.upper() if args.produit else ovf_role(xml)
+    if product and product not in PRODUCTS:
+        sys.exit('Produit inconnu dans le catalogue.')
+    if not product or (not online and not bundled(product)):
+        product = ask(online)
     else:
-        product = ovf_role(read_ovf())
-        if product:
-            print(f'\nProduit choisi au déploiement (propriété OVF) : {PRODUCTS[product]["title"]}')
-        else:
-            product = ask()
+        print(f'\nProduit choisi : {PRODUCTS[product]["title"]}')
+    if online:
+        if not bundled(product) or input('Télécharger une version depuis GitHub ? [O/n] : ').strip().upper() != 'N':
+            try:
+                ready = get_product_online(product)
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+                print(f'Préparation de la connexion impossible : {exc}')
+                ready = False
+            if not ready and not bundled(product):
+                sys.exit('Ce produit nécessite une release accessible et vérifiée. Redémarrer pour réessayer.')
+            if not ready and input('Installer le kit embarqué à la place ? [o/N] : ').strip().upper() != 'O':
+                sys.exit('Installation annulée ; aucun choix définitif effectué.')
+    if not bundled(product):
+        sys.exit('Kit non disponible, aucun disque ou compte modifié.')
     lsblk = subprocess.run(('lsblk', '-J', '-p', '-o', 'NAME,TYPE,FSTYPE,RO'), capture_output=True, text=True,
                            check=True, env=ENV).stdout
     disk = data_disk(lsblk)
@@ -152,5 +458,5 @@ def main(argv):
 if __name__ == '__main__':
     try:
         sys.exit(main(sys.argv[1:]))
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         sys.exit(130)

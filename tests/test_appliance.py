@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 REPO = Path(__file__).resolve().parents[1]
@@ -38,7 +39,8 @@ class Kickstart(unittest.TestCase):
         ks = (APPLIANCE / 'akronym.ks').read_text(encoding='ascii')
         self.assertEqual(sorted(set(re.findall(r'@[A-Z0-9_]+@', ks))),
                          ['@ACM_BUNDLE_B64@', '@ACM_ORIGIN@', '@ACM_TAG@', '@ARP_BUNDLE_B64@', '@ARP_ORIGIN@',
-                          '@ARP_TAG@', '@BASE_TAG@', '@CHOIX_B64@', '@ROCKY_URL@', '@SERVICE_B64@'])
+                          '@ARP_TAG@', '@BASE_TAG@', '@BASE_VERSION@', '@CHOIX_B64@', '@ROCKY_URL@', '@SERVICE_B64@',
+                          '@SIGNERS_B64@'])
         self.assertIn('%onerror', ks)
         self.assertNotRegex(ks, r'(?m)^(rootpw|user)\b.*--(plaintext|iscrypted|password)')
         self.assertNotRegex(ks, r'(?m)^user\b')                  # compte créé selon le produit choisi
@@ -54,7 +56,7 @@ class Kickstart(unittest.TestCase):
             argv = ['kickstart.py', str(APPLIANCE / 'akronym.ks'), str(paths['ks.cfg']),
                     'https://dl.rockylinux.org/pub/rocky/10.3', 'v0.5.0', 'v0.28.5', 'git@github.com:A/REVERSE-PROXY.git',
                     str(paths['arp.bundle']), 'v0.27.0-beta.21', 'git@github.com:A/ACM.git', str(paths['acm.bundle']),
-                    str(paths['choix']), str(paths['service'])]
+                    str(paths['choix']), str(paths['service']), '0.6.0', '-']
             kickstart.main(argv)
             text = paths['ks.cfg'].read_text(encoding='ascii')
             self.assertNotRegex(text, r'@[A-Z0-9_]+@')
@@ -80,9 +82,9 @@ class Ovf(unittest.TestCase):
             acm.write_text(ACM_OVF, encoding='ascii')
             props = ovf.merged(arp, acm)
         keys = [p[0] for p in props]
-        self.assertEqual(keys[:7], ['vm.role', 'vm.hostname', 'vm.ip', 'vm.gateway', 'vm.dns_servers',
+        self.assertEqual(keys[:8], ['vm.role', 'vm.catalogue', 'vm.hostname', 'vm.ip', 'vm.gateway', 'vm.dns_servers',
                                     'vm.dns_search', 'vm.ntp'])
-        self.assertEqual(keys[7:], ['arp.node', 'arp.client_id', 'acm.dns'])      # sans les champs réseau
+        self.assertEqual(keys[8:], ['arp.node', 'arp.client_id', 'acm.dns'])      # sans les champs réseau
         self.assertEqual(dict((p[0], p[1]) for p in props)['acm.dns'], 'ACM (si produit = ACM)')
         envelope = ElementTree.fromstring(ovf.descriptor('arp0.28.5-acm0.27.0', [('a.vmdk', 10, 40), ('b.vmdk', 20, 20)],
                                                          props))
@@ -138,6 +140,182 @@ class Choice(unittest.TestCase):
         self.assertFalse([s for s in steps if s[0] in ('pvcreate', 'mkfs.xfs')])
         self.assertIn('/opt/arp-kit', next(s for s in steps if s[0] == 'rm'))
         self.assertEqual(steps[-1], ('systemctl', 'enable', 'acm-premier-demarrage.service'))
+
+
+class Online(unittest.TestCase):
+    def setUp(self):
+        self.choice = load('choix-produit')
+
+    def test_channels_and_order(self):
+        sample = ('abc\trefs/tags/v0.9.9\nabc\trefs/tags/v0.10.0\n'
+                  'abc\trefs/tags/v0.10.0-beta.2\nabc\trefs/tags/v0.10.0-beta.12\n'
+                  'abc\trefs/tags/v0.10.0^{}\nabc\trefs/tags/v0.10.0-bad\n'
+                  'abc\trefs/heads/main\n')
+        self.assertEqual(self.choice.release_tags(sample), ['v0.10.0', 'v0.9.9'])
+        self.assertEqual(self.choice.release_tags(sample, True), ['v0.10.0-beta.12', 'v0.10.0-beta.2'])
+        self.assertGreater(self.choice.version_key('v0.10.0'), self.choice.version_key('v0.10.0-beta.12'))
+
+    def test_git_is_strict(self):
+        env = self.choice.git_env(Path('/root/.ssh/arp_deploy'))
+        ssh = env['GIT_SSH_COMMAND']
+        for setting in ('StrictHostKeyChecking=yes', 'IdentitiesOnly=yes', 'BatchMode=yes',
+                        'GlobalKnownHostsFile=/dev/null', 'HostKeyAlgorithms=ssh-ed25519', 'arp_deploy'):
+            self.assertIn(setting, ssh)
+        self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
+        self.assertNotIn('GIT_SSH_COMMAND', self.choice.git_env())
+
+    def test_release_signatures(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            repo = root / 'repo'
+            repo.mkdir()
+            key = root / 'signing'
+            other = root / 'untrusted'
+            for path in (key, other):
+                subprocess.run(('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(path)), check=True)
+            signer = root / 'signers'
+            # Même conversion publique que celle utilisée lors de la fabrication, pas de clé privée.
+            builder = load('kickstart')
+            signer.write_text(builder.signers(str(key.with_suffix('.pub'))))
+            self.assertNotIn('PRIVATE KEY', signer.read_text())
+            with self.assertRaises(ValueError):
+                builder.signers(str(key))
+
+            def git(*args):
+                return subprocess.run(('git', '-C', str(repo), *args), check=True, capture_output=True, text=True)
+            git('init', '-q')
+            git('config', 'user.name', 'Test')
+            git('config', 'user.email', 'test@example.invalid')
+            git('config', 'gpg.format', 'ssh')
+            git('config', 'user.signingkey', str(key))
+            (repo / 'VERSION').write_text('0.6.1\n')
+            (repo / 'catalogue').write_text('catalogue signé')
+            git('add', '.')
+            git('commit', '-qm', 'version')
+            git('tag', '-s', '-m', 'release', 'v0.6.1')
+            git('tag', '-a', '-m', 'unsigned', 'v0.6.2')
+            # Même signature sur un autre nom de ref : refus.
+            git('update-ref', 'refs/tags/v9.0.0', git('rev-parse', 'refs/tags/v0.6.1').stdout.strip())
+            git('config', 'user.signingkey', str(other))
+            git('tag', '-s', '-m', 'untrusted', 'v0.6.3')
+
+            original = self.choice.git_env
+            def env(key=None):
+                return dict(original(key), GIT_ALLOW_PROTOCOL='file')
+            with patch.object(self.choice, 'SIGNERS', signer), patch.object(self.choice, 'git_env', side_effect=env):
+                verified = self.choice.clone_verified(repo.as_uri(), 'v0.6.1', root / 'valid')
+                self.assertEqual((verified / 'catalogue').read_text(), 'catalogue signé')
+                for i, tag in enumerate(('v0.6.2', 'v0.6.3', 'v9.0.0')):
+                    target = root / f'invalid{i}'
+                    with self.assertRaises(RuntimeError, msg=tag):
+                        self.choice.clone_verified(repo.as_uri(), tag, target)
+                    self.assertFalse((target / 'catalogue').exists(), tag)
+
+    def test_failed_base_lookup_keeps_embedded_catalogue(self):
+        with tempfile.TemporaryDirectory() as folder:
+            version = Path(folder, 'base.version')
+            version.write_text('0.6.0')
+            with patch.object(self.choice, 'BASE_VERSION', version), patch.object(self.choice, 'latest_tag',
+                    side_effect=RuntimeError('GitHub inaccessible')), patch.object(self.choice, 'clone_verified') as clone:
+                self.choice.refresh_base([])
+                clone.assert_not_called()
+
+    def test_network_offline(self):
+        with patch.object(self.choice, 'configure_network', side_effect=RuntimeError('no DHCP')), \
+                patch('builtins.input', return_value='N'):
+            self.assertFalse(self.choice.prepare_network({}))
+
+    def test_future_product_selection(self):
+        future = dict(self.choice.PRODUCTS['ARP'], title='AkroSOC', kit='/opt/akrosoc-kit',
+                      key='/root/.ssh/akrosoc_deploy', files=('/usr/local/sbin/akrosoc-premier-demarrage',))
+        with patch.dict(self.choice.PRODUCTS, {'AKROSOC': future}):
+            steps, _ = self.choice.plan('AKROSOC', None)
+            removals = [s for s in steps if s[0] == 'rm']
+            self.assertEqual(len(removals), 2)
+            self.assertTrue(any('/opt/arp-kit' in s for s in removals))
+            self.assertTrue(any('/opt/akronym-cm-kit' in s for s in removals))
+            with patch('builtins.input', side_effect=['3', 'AKROSOC']):
+                self.assertEqual(self.choice.ask(online=True), 'AKROSOC')
+
+    def test_private_deploy_key_reused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            key = Path(folder) / '.ssh/arp_deploy'
+            p = dict(self.choice.PRODUCTS['ARP'], key=str(key))
+            original = self.choice.capture
+            def capture(argv, **kwargs):
+                if argv[0] == 'restorecon':
+                    return ''
+                return original(argv, **kwargs)
+            with patch.dict(self.choice.PRODUCTS, {'ARP': p}), patch.object(self.choice, 'capture', side_effect=capture):
+                first, public = self.choice.deploy_key('ARP')
+                fingerprint = first.read_bytes()
+                again, pub2 = self.choice.deploy_key('ARP')
+                self.assertEqual(public, pub2)
+                self.assertEqual(fingerprint, again.read_bytes())
+                self.assertEqual(first.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(key.with_suffix('.pub').read_text().strip(), public)
+                self.assertTrue(public.startswith('ssh-ed25519 '))
+
+    def test_failed_kit_build_preserves_bundled_kit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            kit = root / 'arp-kit'
+            kit.mkdir()
+            (kit / 'original').write_text('offline')
+            assistant = root / 'assistant'
+            assistant.write_text('old')
+            p = dict(self.choice.PRODUCTS['ARP'], kit=str(kit), files=(str(assistant),))
+            def clone(url, tag, target, key):
+                script = target / 'appliance/kit.sh'
+                script.parent.mkdir(parents=True)
+                script.write_text(f'echo new > "{assistant}"\nexit 1\n')
+                return target
+            original = subprocess.run
+            def run(argv, **kwargs):
+                if argv[0] == 'restorecon':
+                    return subprocess.CompletedProcess(argv, 0)
+                return original(argv, **kwargs)
+            with patch.dict(self.choice.PRODUCTS, {'ARP': p}), \
+                    patch.object(self.choice, 'clone_verified', side_effect=clone), \
+                    patch.object(self.choice.subprocess, 'run', side_effect=run):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.choice.prepare_kit('ARP', 'dummy', 'v0.30.0', root / 'key')
+            self.assertEqual((kit / 'original').read_text(), 'offline')
+            self.assertEqual(assistant.read_text(), 'old')
+
+    def test_base_upgrade_runs_verified_selector_only_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            current = root / 'version'
+            current.write_text('0.6.0')
+            # Exécuter un vrai processus Python, avec aucun accès réseau ni opération système.
+            def clone(url, tag, target, **kwargs):
+                script = target / 'appliance/choix-produit.py'
+                script.parent.mkdir(parents=True)
+                script.write_text('import sys\nassert sys.argv[1:] == ["--base-actualise", "--produit", "ARP"]\nsys.exit(42)\n')
+                return target
+            original = tempfile.TemporaryDirectory
+            def tmp(*args, **kwargs):
+                kwargs['dir'] = folder
+                return original(*args, **kwargs)
+            with patch.object(self.choice, 'BASE_VERSION', current), \
+                    patch.object(self.choice, 'latest_tag', return_value='v0.7.0'), \
+                    patch.object(self.choice, 'clone_verified', side_effect=clone), \
+                    patch.object(self.choice.tempfile, 'TemporaryDirectory', side_effect=tmp):
+                with self.assertRaises(SystemExit) as result:
+                    self.choice.refresh_base(['--produit', 'ARP'])
+                self.assertEqual(result.exception.code, 42)
+
+    def test_invalid_key_cancel_and_offline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            with patch.object(self.choice, 'CONFIG', p), patch.object(self.choice, 'KNOWN_HOSTS', p/'known_hosts'), \
+                    patch.object(self.choice, 'deploy_key', return_value=(p/'key', 'ssh-ed25519 test')), \
+                    patch.object(self.choice, 'latest_tag', side_effect=RuntimeError('Permission denied')), \
+                    patch.object(self.choice, 'prepare_kit') as kit, \
+                    patch('builtins.input', side_effect=['S', '', 'H']):
+                self.assertFalse(self.choice.get_product_online('ARP'))
+                kit.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.6.0
+
+- Premier démarrage en ligne facultatif : réseau DHCP ou OVF, recherche de la dernière étiquette stable du
+  socle public et chargement de son sélecteur signé (catalogue extensible). L'OVA embarquée reste le secours.
+- Distribution des produits privés : clé SSH Ed25519 générée sur chaque VM et réutilisée par ARP/ACM ;
+  déclaration manuelle en lecture seule sur le dépôt GitHub du produit, test d'accès, canal stable ou bêta.
+- Installation en ligne uniquement depuis une étiquette Git annotée et signée par un signataire de confiance
+  embarqué à la fabrication (`--signataires`), vérification avant extraction/exécution ; empreinte d'hôte
+  GitHub épinglée. Les autres kits restent en place tant que le kit sélectionné n'est pas prêt.
+- Choix hors ligne explicite dans l'OVF, confirmation avant repli sur le kit embarqué, ajout d'un produit au
+  catalogue central sans changement du descripteur OVF générique (choix à la console).
+
 ## 0.5.0 — 2026-12-19
 
 - **Appliance commune ACM / ARP** (`appliance/`, `docs/appliance.md`) : une seule OVA vSphere (ESXi 7.0+, vmx-17)

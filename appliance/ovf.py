@@ -17,6 +17,8 @@ NETWORK = (
     ('vm.role', 'Produit', 'Produit à installer', 'ARP (reverse proxy, exposé) ou ACM (certificats, interne). '
      'Un seul produit par VM ; « à choisir à la console » : question au premier démarrage.',
      ('à choisir à la console', 'ARP', 'ACM')),
+    ('vm.catalogue', 'Produit', 'Catalogue', 'Automatique : socle et produits GitHub si les signataires sont configurés. Hors ligne : kits embarqués seulement.',
+     ('Automatique', 'Hors ligne')),
     ('vm.hostname', 'Réseau', 'Nom d’hôte', 'Nom court de la VM, par exemple reverse01 ou acm-01.', None),
     ('vm.ip', 'Réseau', 'Adresse IPv4 (CIDR)', 'Adresse fixe privée et masque, par exemple 10.0.0.11/24.', None),
     ('vm.gateway', 'Réseau', 'Passerelle', 'Passerelle IPv4 du réseau de la VM.', None),
@@ -111,7 +113,7 @@ def descriptor(version, disks, props):
     </ProductSection>
     <AnnotationSection ovf:required="false">
       <Info>Description</Info>
-      <Annotation>Appliance AKRONYM {version}. Choisir le produit (ARP ou ACM) dans « Produit à installer » : un seul produit par VM. Au premier démarrage, la console prépare la VM puis affiche l’adresse et le code de l’assistant web du produit, qui l’installe sans accès Internet. ARP : déployer deux VM (nœud 1 et nœud 2).</Annotation>
+      <Annotation>Appliance AKRONYM {version}. Choisir le produit (ARP ou ACM) ou choisir à la console dans « Produit à installer » : un seul produit par VM. Au premier démarrage, la console prépare la VM puis affiche l’adresse et le code de l’assistant web du produit, qui l’installe sans accès Internet. ARP : déployer deux VM (nœud 1 et nœud 2).</Annotation>
     </AnnotationSection>
     <OperatingSystemSection ovf:id="80" vmw:osType="rhel9_64Guest">
       <Info>Rocky Linux 10.3 (64 bits)</Info>

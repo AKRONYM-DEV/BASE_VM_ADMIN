@@ -30,4 +30,6 @@ Une étiquette `vX.Y.Z` par version ; [CHANGELOG.md](CHANGELOG.md).
 ## Appliance commune
 
 `appliance/` fabrique une OVA unique pour ACM et ARP (produit choisi au déploiement, un seul par VM, sans
-Internet chez le client) : voir [docs/appliance.md](docs/appliance.md).
+Internet chez le client). Avec des clés publiques de signature embarquées, le premier démarrage actualise le
+catalogue depuis BASE_VM_ADMIN public, puis propose une release signée du dépôt privé choisi (clé SSH de
+déploiement propre à la VM). Pas de jeton GitHub embarqué. Voir [docs/appliance.md](docs/appliance.md).
