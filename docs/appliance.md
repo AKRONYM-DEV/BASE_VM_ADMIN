@@ -227,11 +227,17 @@ Après le choix du même produit et la préparation de son kit :
    auprès de LVM et monte le volume existant au chemin habituel du produit, avec entrée dans
    `/etc/fstab`. Aucune commande d'initialisation de disque n'est exécutée dans ce parcours.
    Si le choix est annulé, aucun autre disque n'est formaté.
-4. Terminer l'assistant d'installation du produit. Ensuite, dans **Administration > Sauvegardes**
-   (ARP), ou **Administration > Sauvegarde et restauration** (ACM), sélectionner l'archive et
-   saisir la clé de restauration d'origine (`RPBK1-…` ou `ACMBK1-…`). Le moteur du produit
-   contrôle et restaure les données. Le socle ne restaure pas automatiquement l'état applicatif.
-   Pour ACM, respecter également les prérequis de restauration PKI/OpenBao et de cluster du produit.
+4. Sélectionner l'archive à restaurer dès la consultation (avant le remontage). Le socle transmet son nom,
+   sa taille et l'UUID du volume dans un marqueur root 0600, sans aucune clé. Une release du produit
+   compatible (`appliance/recovery.py`) est obligatoire. Sur la console locale, son assistant de
+   récupération vérifie la clé et l'archive, reprend les paramètres disponibles, demande uniquement
+   ceux qui manquent et prépare les composants sans nouveau compte web. Il applique ensuite la
+   restauration native avant de signaler la fin de l'installation. En cas d'échec, il ne bascule
+   pas vers une installation neuve.
+   - ARP : les nouvelles archives comprennent les paramètres du site. Les anciennes ne contiennent
+     pas ce fichier ; renseigner les paramètres indispensables. La HA reste à réappairer.
+   - ACM : archive autonome Raft, clé de secours OpenBao/vTPM ou parts Shamir si nécessaire.
+     Les archives de cluster (coffre PostgreSQL) sont refusées par ce parcours.
 
 Le montage final est en lecture-écriture : le produit peut ensuite créer des sauvegardes et
 appliquer sa rétention. Conserver une copie indépendante et la clé d'origine hors VM ; le fait de

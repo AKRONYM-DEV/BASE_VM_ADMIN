@@ -4,8 +4,8 @@
 
 - **Réinstallation avec conservation du disque de sauvegarde (OVA / Rocky)** : détection du volume
   LVM ARP/ACM, inventaire des archives en XFS lecture seule sans rejeu du journal, confirmation
-  explicite et remontage persistant sans formatage. Restauration applicative via le moteur du
-  produit et sa clé d'origine ; prise en charge des anciens PV sur partition dédiée.
+  explicite et remontage persistant sans formatage. Sélection de l’archive et lancement du moteur
+  de restauration du produit dès le premier démarrage (kit compatible), sans assistant neuf ; prise en charge des anciens PV sur partition dédiée.
 - La sélection et la confirmation de tout nouveau disque de sauvegarde sont aussi requises sur l'OVA.
 
 - **Installation directe sur Rocky Linux 10 x86_64** : `appliance/installer-rocky.sh` (Proxmox, KVM,

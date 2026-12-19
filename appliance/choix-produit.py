@@ -382,18 +382,31 @@ def choose_storage(product, direct):
                 return None
             uuid, archives = preview_recovery(product, volume)
             if not archives:
-                print('Aucune archive reconnue. Le disque ne sera pas monté en écriture.')
-                return None
-            print(f'{len(archives)} archive(s) trouvée(s), les 20 plus récentes (intégrité non vérifiée) :')
-            for _, name, size in archives[:20]:
-                print(f'  {name} ({size / 1024**2:.1f} Mio)')
+                raise RuntimeError('Aucune archive reconnue. Le disque ne sera pas monté en écriture.')
             p = PRODUCTS[product]
+            adapter = Path(p['kit']) / p['checkout'] / 'appliance/recovery.py'
+            if not adapter.is_file() or adapter.is_symlink():
+                raise RuntimeError('Cette version du produit ne prend pas en charge la restauration au premier boot. '
+                                   'Choisir une release compatible ; aucune installation neuve ne sera lancée.')
+            offered = archives[:20]
+            print(f'{len(archives)} archive(s) trouvée(s), les 20 plus récentes (intégrité non vérifiée) :')
+            print('  0. Annuler la récupération')
+            for index, (_, name, size) in enumerate(offered, 1):
+                print(f'  {index}. {name} ({size / 1024**2:.1f} Mio)')
+            while True:
+                answer = input('Archive à restaurer [0] : ').strip()
+                if answer in ('', '0'):
+                    raise RuntimeError('Récupération annulée ; relancer pour choisir un autre mode.')
+                if answer.isascii() and answer.isdecimal() and len(answer) <= 2 and 1 <= int(answer) <= len(offered):
+                    _, archive, size = offered[int(answer) - 1]
+                    break
+                print('Sélection invalide.')
             expected = f"MONTER /dev/{volume['vg_name']}/{p['lv']}"
             print('Conserver une copie indépendante des archives avant de poursuivre : '
                   'le produit pourra ensuite écrire sur ce disque et appliquer sa rétention.')
             if input(f'Pour remonter sans formatage, saisir exactement « {expected} » : ').strip() != expected:
-                return None
-            return {**volume, 'fs_uuid': uuid}
+                raise RuntimeError('Récupération annulée.')
+            return {**volume, 'fs_uuid': uuid, 'archive': archive, 'archive_size': size}
         return choose_backup_disk(product)
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         raise RuntimeError(f'Préparation du stockage impossible : {exc}. Aucun disque ne sera formaté.') from exc
@@ -421,9 +434,30 @@ def mount_recovery(product, selected):
         handle.write(f"{device} {p['mount']} xfs defaults,nofail,nosuid,nodev,noexec 0 0\n")
     # Ne pas relabelliser récursivement les anciennes archives ; le produit traite ses permissions.
     print(f'Disque de sauvegarde {product} remonté sans formatage.')
-    menu = 'Sauvegardes' if product == 'ARP' else 'Sauvegarde et restauration'
-    print(f'Après installation : Administration > {menu}, sélectionner une archive '
-          'et renseigner sa clé de restauration d’origine.')
+    print('La restauration sera exécutée avant la configuration applicative.')
+
+
+
+def schedule_recovery(product, selected):
+    """Le marqueur transmet uniquement le nom et l'identité du volume, jamais une clé privée."""
+    p = PRODUCTS[product]
+    root = Path(p['mount'])
+    archives = root if product == 'ARP' else root / 'archives'
+    if archives.is_symlink():
+        raise RuntimeError('Répertoire des archives non sûr.')
+    detected = {name: size for _, name, size in recovery_archives(root, product)}
+    name = selected['archive']
+    if detected.get(name) != selected['archive_size']:
+        raise RuntimeError('L’archive sélectionnée a changé ; restauration annulée.')
+    marker = DONE.parent / 'restauration.json'
+    if marker.exists() or marker.is_symlink():
+        raise RuntimeError('Une récupération est déjà préparée.')
+    marker.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w', encoding='ascii') as handle:
+        json.dump({'product': product, 'name': name, 'size': selected['archive_size'],
+                   'fs_uuid': selected['fs_uuid']}, handle)
+    print(f'Restauration au premier démarrage : {name}. Clé demandée sur la console locale.')
 
 
 def plan(product, disk, direct=False):
@@ -450,6 +484,7 @@ def run(argv, *, noninteractive=False):
 def apply(product, disk, direct=False):
     if isinstance(disk, dict) and disk.get('recovery'):
         mount_recovery(product, disk)
+        schedule_recovery(product, disk)
         disk = None
     elif disk is not None:
         disk = verify_backup_disk(product, disk)
@@ -797,6 +832,18 @@ def main(argv):
         if name in PRODUCTS:
             print(f'Pour reprendre un assistant interrompu : depuis la console, sudo {PRODUCTS[name]["assistant"]}')
         return 0
+    # A pending recovery marker must never be treated as a fresh install if power was lost
+    # after mounting the backup disk but before the final product marker was written.
+    pending = DONE.parent / 'restauration.json'
+    if pending.exists() or pending.is_symlink():
+        info = pending.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise RuntimeError('Marqueur de récupération non sûr.')
+        name = json.loads(pending.read_text(encoding='ascii')).get('product')
+        if name not in PRODUCTS or not bundled(name):
+            raise RuntimeError('Kit de récupération indisponible ; ne pas relancer une installation neuve.')
+        print(f'Reprise de la préparation de récupération {name}, sans formatage.')
+        return apply(name, None, direct=True)
     parser = argparse.ArgumentParser(description='Appliance AKRONYM')
     parser.add_argument('--produit')
     mode = parser.add_mutually_exclusive_group()

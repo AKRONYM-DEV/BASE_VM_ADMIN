@@ -426,15 +426,18 @@ class Recovery(unittest.TestCase):
         with patch.object(self.choice, 'available_recovery_volumes', return_value=[self.selected]), \
                 patch.object(self.choice, 'check_backup_mount'), \
                 patch.object(self.choice, 'choose_backup_disk') as fresh, \
+                patch.object(self.choice.Path, 'is_file', return_value=True), \
                 patch.object(self.choice, 'preview_recovery', return_value=(self.uuid, [(0, 'rpadmin-test.rpbk', 512)])) as preview:
             with patch('builtins.input', return_value='0'):
                 self.assertIsNone(self.choice.choose_storage('ARP', False))
             preview.assert_not_called()
             for mode in [True, False]:
-                with patch('builtins.input', side_effect=['1', 'FORMATER /dev/sdb']):
-                    self.assertIsNone(self.choice.choose_storage('ARP', mode))
-                with patch('builtins.input', side_effect=['1', 'MONTER /dev/rpadmin/sauvegardes']):
-                    self.assertEqual(self.choice.choose_storage('ARP', mode), {**self.selected, 'fs_uuid': self.uuid})
+                with patch('builtins.input', side_effect=['1', '1', 'FORMATER /dev/sdb']):
+                    with self.assertRaises(RuntimeError):
+                        self.choice.choose_storage('ARP', mode)
+                with patch('builtins.input', side_effect=['1', '1', 'MONTER /dev/rpadmin/sauvegardes']):
+                    self.assertEqual(self.choice.choose_storage('ARP', mode),
+                                     {**self.selected, 'fs_uuid': self.uuid, 'archive': 'rpadmin-test.rpbk', 'archive_size': 512})
             fresh.assert_not_called()
 
     def test_failed_or_empty_preview_never_falls_back_to_format(self):
@@ -444,12 +447,31 @@ class Recovery(unittest.TestCase):
                     patch.object(self.choice, 'choose_backup_disk') as fresh, \
                     patch.object(self.choice, 'preview_recovery', side_effect=[result]), \
                     patch('builtins.input', return_value='1'):
-                if isinstance(result, RuntimeError):
-                    with self.assertRaises(RuntimeError):
-                        self.choice.choose_storage('ARP', False)
-                else:
-                    self.assertIsNone(self.choice.choose_storage('ARP', False))
+                with self.assertRaises(RuntimeError):
+                    self.choice.choose_storage('ARP', False)
                 fresh.assert_not_called()
+
+    def test_recovery_requires_compatible_kit(self):
+        with patch.object(self.choice, 'available_recovery_volumes', return_value=[self.selected]), \
+                patch.object(self.choice, 'check_backup_mount'), \
+                patch.object(self.choice.Path, 'is_file', return_value=False), \
+                patch.object(self.choice, 'preview_recovery', return_value=(self.uuid, [(0, 'rpadmin-test.rpbk', 512)])), \
+                patch.object(self.choice, 'choose_backup_disk') as fresh, \
+                patch('builtins.input', return_value='1'):
+            with self.assertRaises(RuntimeError):
+                self.choice.choose_storage('ARP', False)
+            fresh.assert_not_called()
+
+    def test_marker_contains_only_archive_and_volume(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'rpadmin-test.rpbk').write_bytes(b'archive')
+            with patch.object(self.choice, 'DONE', root/'produit'), \
+                    patch.dict(self.choice.PRODUCTS, {'ARP': dict(self.choice.PRODUCTS['ARP'], mount=str(root))}):
+                self.choice.schedule_recovery('ARP', {'archive':'rpadmin-test.rpbk', 'archive_size':7, 'fs_uuid':self.uuid})
+                marker = root/'restauration.json'
+                self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(marker.read_text()), {'product':'ARP','name':'rpadmin-test.rpbk','size':7,'fs_uuid':self.uuid})
 
     def test_changed_identity_aborts_before_activation(self):
         with patch.object(self.choice, 'check_backup_mount'), \
@@ -477,11 +499,13 @@ class Recovery(unittest.TestCase):
     def test_apply_recovery_does_not_run_formatting_plan(self):
         for direct in (True, False):
             with patch.object(self.choice, 'mount_recovery') as mount, \
+                    patch.object(self.choice, 'schedule_recovery') as schedule, \
                     patch.object(self.choice, 'plan', side_effect=RuntimeError('stop after storage')) as plan, \
                     patch.object(self.choice, 'verify_backup_disk') as fresh:
                 with self.assertRaises(RuntimeError):
                     self.choice.apply('ARP', self.selected, direct=direct)
                 mount.assert_called_once_with('ARP', self.selected)
+                schedule.assert_called_once_with('ARP', self.selected)
                 plan.assert_called_once_with('ARP', None, direct=direct)
                 fresh.assert_not_called()
 
