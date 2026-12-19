@@ -2,6 +2,11 @@
 
 ## 0.6.0
 
+- **Restauration par import HTTPS au premier démarrage** : réception temporaire de l’archive chiffrée
+  depuis un poste autorisé, code de réception unique, contrôle de taille et empreinte SHA-256, puis
+  authentification native sur la console. Disque de sauvegarde neuf facultatif. Aucun serveur
+  de réception permanent, aucune clé de déchiffrement envoyée au navigateur.
+
 - **Réinstallation avec conservation du disque de sauvegarde (OVA / Rocky)** : détection du volume
   LVM ARP/ACM, inventaire des archives en XFS lecture seule sans rejeu du journal, confirmation
   explicite et remontage persistant sans formatage. Sélection de l’archive et lancement du moteur

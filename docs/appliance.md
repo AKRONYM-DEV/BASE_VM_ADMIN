@@ -243,6 +243,27 @@ Le montage final est en lecture-écriture : le produit peut ensuite créer des s
 appliquer sa rétention. Conserver une copie indépendante et la clé d'origine hors VM ; le fait de
 conserver le disque ne garantit pas la possibilité de déchiffrer ses archives.
 
+### Restaurer depuis un fichier (sans ancien disque)
+
+Après le choix du produit et de la release compatible, sélectionner **2. Restaurer une archive envoyée
+depuis un navigateur**. La VM doit disposer d’une IPv4 joignable ; préciser l’adresse IPv4 du poste
+administrateur. Le socle affiche une URL HTTPS sur le port temporaire 9443, une empreinte SHA-256 du
+certificat autosigné à vérifier dans le navigateur, et un code unique à saisir sur cette page.
+Sélectionner le fichier chiffré `.rpbk` (ARP) ou `.acmbk` (ACM). Aucune clé privée de sauvegarde
+ne doit être saisie dans la page. Le transfert est limité à 30 minutes, au poste autorisé,
+à un seul fichier, à 512 Mio (ARP) ou 8 Gio (ACM) au maximum, et au tiers de l’espace libre après
+une réserve de 2 Gio ; de grosses archives ou leur décompression peuvent nécessiter davantage
+d’espace et de mémoire. Firewalld est ouvert uniquement pour cette source et ce port pendant la
+réception, puis la règle est retirée. Le certificat temporaire est supprimé.
+
+L’archive chiffrée est conservée dans un répertoire root 0700 sur le disque système, avec un fichier
+0600 et une empreinte SHA-256. Un nouveau disque de sauvegarde peut être choisi, seulement vide et
+sur confirmation explicite. Le moteur produit valide et déchiffre l’archive avec la clé d’origine
+sur la console avant l’installation. Il conserve l’archive dans le répertoire natif des sauvegardes ;
+la copie temporaire n’est supprimée qu’après réussite. Un échec ne déclenche jamais une installation
+neuve. Ne supprimer ni le marqueur de récupération ni la copie reçue sans avoir contrôlé l’état
+de l’installation ; pour changer d’archive après un échec, repartir d’un disque système neuf.
+
 ## Mises à jour
 
 L'appliance installée est une installation normale du produit : mises à jour depuis son interface. Le sélecteur

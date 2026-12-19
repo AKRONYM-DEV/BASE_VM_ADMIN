@@ -12,6 +12,13 @@ Produit lu dans la propriété OVF « vm.role » (vCenter) ; sinon demandé sur 
     akronym-choix-produit [--produit NOM] [--hors-ligne | --installation-directe]
 """
 import argparse
+from datetime import datetime, timezone
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import secrets
+import ssl
+import time
 import ipaddress
 import json
 import os
@@ -368,6 +375,230 @@ def preview_recovery(product, selected):
     return uuid, archives
 
 
+UPLOADS = Path('/var/lib/akronym-recovery/uploads')
+UPLOAD_PORT = 9443
+UPLOAD_SECONDS = 1800
+
+
+def upload_limit(product, free):
+    # Leave room for the archive, its copy and extraction. ARP's native decryptor uses RAM.
+    return max(0, min((512 if product == 'ARP' else 8192) * 1024**2, (free - 2*1024**3)//3))
+
+
+def receive_archive(stream, length, product, folder, deadline, limit):
+    magic = b'RPBK1\n' if product == 'ARP' else b'ACMBK2\n'
+    if length <= len(magic) or length > limit:
+        raise ValueError('Taille de sauvegarde refusée.')
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+    name = (f'rpadmin-import-{secrets.token_hex(4)}-{stamp}-importe.rpbk' if product == 'ARP'
+            else f'acm-import-{secrets.token_hex(4)}-{stamp}-manuel.acmbk')
+    target = folder / name
+    digest = hashlib.sha256()
+    fd, partial = tempfile.mkstemp(prefix='.upload-', dir=folder)
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            first = stream.read(len(magic))
+            if first != magic:
+                raise ValueError('Format de sauvegarde incompatible avec le produit.')
+            handle.write(first)
+            digest.update(first)
+            remaining = length - len(first)
+            while remaining:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Délai de réception dépassé.')
+                block = getattr(stream, "read1", stream.read)(min(1024**2, remaining))
+                if not block:
+                    raise ValueError('Transfert incomplet.')
+                handle.write(block)
+                digest.update(block)
+                remaining -= len(block)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(partial, target)  # publication atomique, sans écrasement
+    finally:
+        os.unlink(partial)
+    return {'upload': True, 'archive': name, 'archive_size': length, 'sha256': digest.hexdigest()}
+
+
+def upload_handler(product, source, code, limit, deadline, result):
+    extension = '.rpbk' if product == 'ARP' else '.acmbk'
+    nonce = secrets.token_hex(16)
+    page = f"""<!doctype html><html lang="fr"><meta charset="utf-8"><title>Restaurer {product}</title>
+<h1>Restaurer {product}</h1><p>Sélectionner une sauvegarde chiffrée {extension} (maximum {limit//1024**2} Mio).</p>
+<p>La clé privée de sauvegarde sera demandée uniquement sur la console de la VM.</p>
+<form id="f"><p><label>Code affiché sur la console <input id="code" type="password" required autocomplete="off"></label></p>
+<p><label>Archive <input id="file" type="file" accept="{extension}" required></label></p><button>Envoyer</button></form>
+<p id="status" role="status"></p><progress id="progress" max="100" value="0"></progress>
+<script nonce="{nonce}">
+document.getElementById('f').onsubmit = function(e) {{
+ e.preventDefault(); const f=document.getElementById('file').files[0], s=document.getElementById('status');
+ if (!f || f.size>{limit} || !f.name.toLowerCase().endsWith('{extension}')) {{s.textContent='Archive ou taille incorrecte.';return;}}
+ const b=this.querySelector('button'); b.disabled=true; s.textContent='Envoi en cours…';
+ const req=new XMLHttpRequest(); req.open('POST','/upload');
+ req.setRequestHeader('X-Recovery-Code',document.getElementById('code').value);
+ req.setRequestHeader('Content-Type','application/octet-stream');
+ req.upload.onprogress=e=>{{if(e.lengthComputable)document.getElementById('progress').value=100*e.loaded/e.total;}};
+ req.onload=()=>{{s.textContent=req.responseText;b.disabled=req.status===201;}};
+ req.onerror=()=>{{s.textContent='Connexion interrompue.';b.disabled=false;}};req.send(f);
+}};
+</script></html>""".encode('utf-8')
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass  # ni code, ni données d'archive dans les journaux
+        def reply(self, status, data, kind='text/plain'):
+            body = data if isinstance(data, bytes) else data.encode('utf-8')
+            self.send_response(status)
+            self.send_header('Content-Type', kind + '; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Security-Policy', f"default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'")
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+        def do_GET(self):
+            if self.client_address[0] != source:
+                self.reply(403, 'Accès interdit.')
+            elif self.path != '/':
+                self.reply(404, 'Page inconnue.')
+            else:
+                self.reply(200, page, 'text/html')
+        def do_POST(self):
+            if self.client_address[0] != source or not hmac.compare_digest(
+                    self.headers.get('X-Recovery-Code', '').encode('utf-8'), code.encode('ascii')):
+                self.reply(403, 'Accès interdit.')
+                return
+            lengths = self.headers.get_all('Content-Length') or []
+            if (self.path != '/upload' or result or self.headers.get('Transfer-Encoding') or
+                    self.headers.get('Content-Type') != 'application/octet-stream' or
+                    len(lengths) != 1 or not re.fullmatch(r'[0-9]{1,12}', lengths[0])):
+                self.reply(400, 'Requête incorrecte.')
+                return
+            try:
+                received = receive_archive(self.rfile, int(lengths[0]), product, UPLOADS, deadline, limit)
+            except (OSError, ValueError):
+                self.reply(400, 'Archive rejetée : format, espace ou transfert incorrect.')
+                return
+            result.update(received)
+            self.reply(201, 'Archive reçue. Retourner à la console de la VM pour vérifier et déchiffrer la sauvegarde.')
+    return Handler
+
+
+def upload_archive(product):
+    p = PRODUCTS[product]
+    adapter = Path(p['kit']) / p['checkout'] / 'appliance/recovery.py'
+    if not adapter.is_file() or adapter.is_symlink() or 'UPLOADS' not in adapter.read_text(encoding='utf-8'):
+        raise RuntimeError('Ce kit ne prend pas en charge les archives importées au premier démarrage.')
+    rows = json.loads(capture(('ip', '-j', '-4', 'addr', 'show', 'scope', 'global')))
+    addresses = [(row['ifname'], a['local']) for row in rows for a in row.get('addr_info', [])
+                 if a.get('family') == 'inet' and a.get('scope') == 'global']
+    if not addresses:
+        print('Configurer le réseau temporaire avant la réception de l’archive.')
+        if not prepare_network({}):
+            raise RuntimeError('Pas de réseau disponible pour recevoir une archive.')
+        rows = json.loads(capture(('ip', '-j', '-4', 'addr', 'show', 'scope', 'global')))
+        addresses = [(row['ifname'], a['local']) for row in rows for a in row.get('addr_info', [])
+                     if a.get('family') == 'inet' and a.get('scope') == 'global']
+    if not addresses:
+        raise RuntimeError('Aucune IPv4 de réception.')
+    if len(addresses) == 1:
+        iface, bind = addresses[0]
+    else:
+        print('IPv4 disponibles : ' + ', '.join(addr for _, addr in addresses))
+        bind = input('IPv4 de réception : ').strip()
+        iface = next((dev for dev, addr in addresses if addr == bind), None)
+        if not iface:
+            raise RuntimeError('IPv4 non disponible.')
+    source = str(ipaddress.IPv4Address(input('IPv4 du poste qui enverra l’archive : ').strip()))
+    bind = str(ipaddress.IPv4Address(bind))
+    UPLOADS.parent.mkdir(mode=0o700, exist_ok=True)
+    UPLOADS.mkdir(mode=0o700, exist_ok=True)
+    for folder in (UPLOADS.parent, UPLOADS):
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise RuntimeError('Répertoire de réception non sûr.')
+    limit = upload_limit(product, shutil.disk_usage(UPLOADS).free)
+    if limit < 1024**2:
+        raise RuntimeError('Espace insuffisant pour importer et restaurer une archive.')
+    code = secrets.token_hex(12)
+    result = {}
+    deadline = time.monotonic() + UPLOAD_SECONDS
+    with tempfile.TemporaryDirectory(prefix='akronym-upload-', dir='/run') as work:
+        cert, key = str(Path(work)/'cert.pem'), str(Path(work)/'key.pem')
+        capture(('openssl', 'req', '-x509', '-newkey', 'rsa:3072', '-nodes', '-days', '1',
+                 '-subj', f'/CN={bind}', '-addext', f'subjectAltName=IP:{bind}', '-keyout', key, '-out', cert))
+        fingerprint = capture(('openssl', 'x509', '-in', cert, '-noout', '-fingerprint', '-sha256'))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(cert, key)
+        class Server(HTTPServer):
+            def get_request(self):
+                conn, addr = super().get_request()
+                try:
+                    conn.settimeout(15)
+                    if addr[0] != source:
+                        raise OSError('Source non autorisée')
+                    return context.wrap_socket(conn, server_side=True), addr
+                except BaseException:
+                    conn.close()
+                    raise
+        # Firewall runtime only. The handler also rejects every other source IP.
+        try:
+            zone = capture(('firewall-cmd', '--get-zone-of-interface', iface)).strip()
+        except RuntimeError:
+            zone = ''
+        if zone in ('', 'no zone'):
+            zone = capture(('firewall-cmd', '--get-default-zone')).strip()
+        rule = f'rule family="ipv4" source address="{source}/32" destination address="{bind}/32" port port="{UPLOAD_PORT}" protocol="tcp" accept'
+        fw = ('firewall-cmd', f'--zone={zone}')
+        existing = subprocess.run((*fw, f'--query-rich-rule={rule}'), env=ENV, capture_output=True).returncode
+        if existing != 1:
+            raise RuntimeError('Règle de réception déjà présente ou pare-feu indisponible.')
+        with Server((bind, UPLOAD_PORT), upload_handler(product, source, code, limit, deadline, result)) as server:
+            server.timeout = 1
+            capture((*fw, f'--add-rich-rule={rule}', f'--timeout={UPLOAD_SECONDS}'))
+            try:
+                print(f'\nDepuis {source}, ouvrir https://{bind}:{UPLOAD_PORT}/')
+                print(f'Certificat temporaire autosigné : vérifier son empreinte dans le navigateur : {fingerprint}')
+                print(f'Code de réception unique : {code}\nDélai : 30 minutes. Ctrl+C pour annuler.', flush=True)
+                while not result and time.monotonic() < deadline:
+                    server.handle_request()
+            finally:
+                subprocess.run((*fw, f'--remove-rich-rule={rule}'), env=ENV, capture_output=True, timeout=15)
+    if not result:
+        raise RuntimeError('Aucune archive reçue. Aucune installation lancée.')
+    print('Archive chiffrée reçue ; elle sera authentifiée avec sa clé avant toute installation.')
+    return result
+
+
+def choose_install_storage(product, direct):
+    print('\n  1. Disque de sauvegarde existant ou installation neuve')
+    print('  2. Restaurer une archive envoyée depuis un navigateur')
+    choice = input('Mode de préparation [1] : ').strip()
+    if choice in ('', '1'):
+        return choose_storage(product, direct)
+    if choice != '2':
+        raise RuntimeError('Mode de préparation inconnu.')
+    selected = upload_archive(product)
+    # A new dedicated backup disk remains optional, with the usual explicit confirmation.
+    selected['disk'] = choose_backup_disk(product)
+    return selected
+
+
+def schedule_uploaded(product, selected):
+    marker = DONE.parent / 'restauration.json'
+    marker.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w', encoding='ascii') as handle:
+        json.dump({'product': product, 'source': 'upload', 'name': selected['archive'],
+                   'size': selected['archive_size'], 'sha256': selected['sha256']}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+
 def choose_storage(product, direct):
     """Préférer une sauvegarde existante à tout formatage, sur OVA comme sur Rocky."""
     try:
@@ -482,7 +713,11 @@ def run(argv, *, noninteractive=False):
 
 
 def apply(product, disk, direct=False):
-    if isinstance(disk, dict) and disk.get('recovery'):
+    if isinstance(disk, dict) and disk.get('upload'):
+        selected = disk
+        disk = verify_backup_disk(product, selected['disk']) if selected.get('disk') else None
+        schedule_uploaded(product, selected)
+    elif isinstance(disk, dict) and disk.get('recovery'):
         mount_recovery(product, disk)
         schedule_recovery(product, disk)
         disk = None
@@ -899,7 +1134,7 @@ def main(argv):
                 sys.exit('Installation annulée ; aucun choix définitif effectué.')
     if not bundled(product):
         sys.exit('Kit non disponible, aucun disque ou compte modifié.')
-    disk = choose_storage(product, direct)
+    disk = choose_install_storage(product, direct)
     if direct:
         print('Attention : l’assistant du produit demandera les paramètres réseau définitifs ; utiliser la console locale.')
     return apply(product, disk, direct=direct)

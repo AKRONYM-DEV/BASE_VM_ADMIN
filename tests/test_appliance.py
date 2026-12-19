@@ -1,5 +1,8 @@
 """Appliance commune ACM / ARP : kickstart, descripteur OVF, choix du produit au premier démarrage."""
 import importlib.util
+import io
+import hashlib
+import time
 import json
 from pathlib import Path
 import re
@@ -180,7 +183,8 @@ class Choice(unittest.TestCase):
                 patch.object(self.choice, 'data_disk') as disk, \
                 patch.object(self.choice, 'available_recovery_volumes', return_value=[]), \
                 patch.object(self.choice, 'choose_backup_disk', return_value=None) as choose, \
-                patch.object(self.choice, 'apply', return_value=0) as apply:
+                patch.object(self.choice, 'apply', return_value=0) as apply, \
+                patch('builtins.input', return_value='1'):
             args = ['--installation-directe', '--produit', 'ARP']
             self.assertEqual(self.choice.main(args), 0)
             ovf.assert_not_called()
@@ -508,6 +512,103 @@ class Recovery(unittest.TestCase):
                 schedule.assert_called_once_with('ARP', self.selected)
                 plan.assert_called_once_with('ARP', None, direct=direct)
                 fresh.assert_not_called()
+
+
+class Upload(unittest.TestCase):
+    def setUp(self):
+        self.choice = load('choix-produit')
+
+    def test_receive_both_products(self):
+        for product, magic in [('ARP', b'RPBK1\n'), ('ACM', b'ACMBK2\n')]:
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                payload = magic + b'example encrypted bytes'
+                result = self.choice.receive_archive(io.BytesIO(payload), len(payload), product,
+                                                     root, time.monotonic()+10, 1024)
+                path = root / result['archive']
+                self.assertEqual(path.read_bytes(), payload)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(result['sha256'], hashlib.sha256(payload).hexdigest())
+                self.assertEqual(list(root.iterdir()), [path])
+
+    def test_reject_incomplete_wrong_product_and_oversize(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for raw, size, limit in [(b'ACMBK2\nabc', 10, 1024), (b'RPBK1\nabc', 20, 1024),
+                                     (b'RPBK1\nabc', 9, 8)]:
+                with self.assertRaises(ValueError):
+                    self.choice.receive_archive(io.BytesIO(raw), size, 'ARP', root, time.monotonic()+10, limit)
+                self.assertEqual(list(root.iterdir()), [])
+
+    def test_upload_mode_does_not_scan_old_volume(self):
+        result = {'upload':True, 'archive':'rpadmin-import.rpbk'}
+        with patch('builtins.input', return_value='2'), \
+                patch.object(self.choice, 'upload_archive', return_value=result) as upload, \
+                patch.object(self.choice, 'choose_storage') as old, \
+                patch.object(self.choice, 'choose_backup_disk', return_value=None):
+            self.assertEqual(self.choice.choose_install_storage('ARP', True), result)
+            upload.assert_called_once_with('ARP')
+            old.assert_not_called()
+
+    def test_https_upload_code_and_product(self):
+        import http.client
+        from http.server import HTTPServer
+        import ssl
+        import threading
+        import shutil
+        if not shutil.which('openssl'):
+            self.skipTest('openssl indisponible')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cert, key = root/'cert.pem', root/'key.pem'
+            subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+                            '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1',
+                            '-keyout',str(key),'-out',str(cert)], check=True,capture_output=True)
+            data = {}
+            handler = self.choice.upload_handler('ARP','127.0.0.1','secret-code',1024,time.monotonic()+15,data)
+            try:
+                server = HTTPServer(('127.0.0.1',0),handler)
+            except OSError as exc:
+                self.skipTest(f'Loopback indisponible : {exc}')
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(cert,key)
+            server.socket = ctx.wrap_socket(server.socket,server_side=True)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            client_context = ssl.create_default_context(cafile=str(cert))
+            def post(code, payload):
+                conn = http.client.HTTPSConnection('127.0.0.1',server.server_port,context=client_context,timeout=5)
+                try:
+                    conn.request('POST','/upload',body=payload,headers={'X-Recovery-Code':code,'Content-Type':'application/octet-stream'})
+                    response = conn.getresponse()
+                    response.read()
+                    return response.status
+                finally:
+                    conn.close()
+            try:
+                with patch.object(self.choice,'UPLOADS',root):
+                    self.assertEqual(post('wrong-code',b'RPBK1\nabc'),403)
+                    self.assertFalse(data)
+                    self.assertEqual(post('secret-code',b'ACMBK2\nabc'),400)
+                    self.assertFalse(data)
+                    self.assertEqual(post('secret-code',b'RPBK1\nabc'),201)
+                    self.assertTrue(data['upload'])
+                    self.assertEqual((root/data['archive']).read_bytes(),b'RPBK1\nabc')
+                    self.assertEqual(post('secret-code',b'RPBK1\ndef'),400)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(5)
+
+    def test_marker_contains_hash_not_secret(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(self.choice, 'DONE', Path(folder)/'produit'):
+            self.choice.schedule_uploaded('ACM', {'archive':'acm-import.acmbk','archive_size':100,'sha256':'a'*64})
+            marker = Path(folder)/'restauration.json'
+            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(marker.read_text()), {'product':'ACM','source':'upload','name':'acm-import.acmbk',
+                                                             'size':100,'sha256':'a'*64})
+            with self.assertRaises(FileExistsError):
+                self.choice.schedule_uploaded('ACM', {'archive':'x','archive_size':0,'sha256':''})
 
 
 class Online(unittest.TestCase):
