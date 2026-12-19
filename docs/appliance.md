@@ -116,7 +116,8 @@ puis l'assistant du produit demande le reste.
    avant extraction du code ; préparation des RPM, wheels et assistant. En cas d'échec, la console permet de
    réessayer ou de choisir le kit embarqué s'il existe. Aucune suppression des autres produits ni préparation
    du disque de sauvegarde avant que le kit choisi soit prêt.
-5. Préparation : second disque → volume de sauvegarde du produit (`rpadmin/sauvegardes` sur `/var/backups/rpadmin`,
+5. Préparation : choisir un disque de sauvegarde neuf ou récupérer un ancien disque sans le formater
+   (voir [réinstallation](#réinstallation-et-disque-de-sauvegarde-existant)). Volume de sauvegarde du produit (`rpadmin/sauvegardes` sur `/var/backups/rpadmin`,
    ou `vg_sauvegarde/sauvegardes` sur `/var/backups/akronym-cm`), compte d'administration, suppression des
    autres kits, assistants et clés privées éventuellement générées lors de précédentes tentatives.
 6. **Assistant du produit**, identique à son OVA : réseau définitif, puis adresse et code de l'assistant web.
@@ -177,7 +178,7 @@ correspondant et confirmer le téléchargement. La signature de la release du pr
 ### Assistant final, réseau et sauvegardes
 
 - Le socle propose un **disque dédié aux sauvegardes facultatif** après la préparation du kit. Le choix
-  par défaut est `0` (aucun formatage, disque système ou volume existant conservé). Il n'affiche comme
+  par défaut est `0` (aucun formatage) sur l'OVA comme sur Rocky. Pour un formatage, il n'affiche comme
   candidats que les disques entiers accessibles, sans partition, montage, dépendance bloc ni signature
   détectable (y compris LVM, RAID et systèmes de fichiers). Les disques amovibles ou en lecture seule
   sont exclus. Taille, modèle et numéro de série sont affichés lorsqu'ils sont disponibles.
@@ -202,6 +203,39 @@ correspondant et confirmer le téléchargement. La signature de la release du pr
   `sudo /usr/local/sbin/arp-premier-demarrage` ou `sudo /usr/local/sbin/acm-premier-demarrage`.
   Ne pas relancer un deuxième assistant si l'unité est déjà active sur tty1 : utiliser cette console.
 - Une fois installé, les mises à jour sont gérées par le produit comme avec l'OVA.
+
+### Réinstallation et disque de sauvegarde existant
+
+Ce parcours est disponible aussi bien sur l'OVA commune que sur une Rocky 10 neuve. Pour une
+réinstallation, arrêter l'ancienne VM, conserver une copie indépendante du disque de sauvegarde,
+réinstaller **uniquement le disque système**, puis attacher l'ancien disque de sauvegarde (par
+exemple un VMDK existant). Ne pas démarrer en parallèle deux nœuds avec la même identité réseau.
+
+Après le choix du même produit et la préparation de son kit :
+
+1. Le socle recherche le volume LVM dédié connu : `rpadmin/sauvegardes` (ARP),
+   `vg_sauvegarde/sauvegardes` ou l'ancien `acm/sauvegardes` (ACM). Il accepte un PV sur le
+   disque entier ou sur sa partition unique (anciennes OVA), un seul PV et un seul LV XFS.
+   Il refuse les montages actifs, groupes incomplets et volumes concurrents.
+2. Choisir `1` pour afficher les archives locales reconnues (nom et taille, sans déchiffrement).
+   Le volume est temporairement monté avec `ro,norecovery,nosuid,nodev,noexec` puis démonté :
+   pas de formatage ni de rejeu du journal XFS à ce stade. Une archive affichée n'est pas encore
+   authentifiée ; un système XFS endommagé ou un volume non pris en charge nécessite une
+   intervention manuelle, jamais une réparation automatique.
+3. Confirmer explicitement par `MONTER /dev/rpadmin/sauvegardes` ou le chemin ACM affiché.
+   Le socle recontrôle l'identité du PV, du VG, du LV et de XFS, enregistre si nécessaire le PV
+   auprès de LVM et monte le volume existant au chemin habituel du produit, avec entrée dans
+   `/etc/fstab`. Aucune commande d'initialisation de disque n'est exécutée dans ce parcours.
+   Si le choix est annulé, aucun autre disque n'est formaté.
+4. Terminer l'assistant d'installation du produit. Ensuite, dans **Administration > Sauvegardes**
+   (ARP), ou **Administration > Sauvegarde et restauration** (ACM), sélectionner l'archive et
+   saisir la clé de restauration d'origine (`RPBK1-…` ou `ACMBK1-…`). Le moteur du produit
+   contrôle et restaure les données. Le socle ne restaure pas automatiquement l'état applicatif.
+   Pour ACM, respecter également les prérequis de restauration PKI/OpenBao et de cluster du produit.
+
+Le montage final est en lecture-écriture : le produit peut ensuite créer des sauvegardes et
+appliquer sa rétention. Conserver une copie indépendante et la clé d'origine hors VM ; le fait de
+conserver le disque ne garantit pas la possibilité de déchiffrer ses archives.
 
 ## Mises à jour
 

@@ -3,7 +3,7 @@
 
 Produit lu dans la propriété OVF « vm.role » (vCenter) ; sinon demandé sur la console (ESXi seul). Ensuite :
   - si des signataires sont embarqués, catalogue public puis version du produit privé, vérifiés ;
-  - disque de sauvegarde (second disque, vide) préparé comme dans l'OVA du produit : volume LVM, XFS, montage ;
+  - disque de sauvegarde existant remonté sans formatage, ou disque vide préparé sur confirmation (LVM/XFS) ;
   - compte d'administration du produit (arpadmin ou acmadmin, sudo), verrouillé : l'assistant du produit lui
     donne son mot de passe ;
   - kit, assistant et version de l'autre produit supprimés : un seul produit par VM ;
@@ -156,8 +156,8 @@ def disk_identity(disk):
     return tuple(disk.get(key) for key in ('name', 'maj:min', 'size', 'model', 'serial', 'wwn', 'diskseq'))
 
 
-def check_backup_target(product):
-    """Refuser de remplacer un volume, un montage ou un répertoire déjà utilisé."""
+def check_backup_mount(product):
+    """Refuser de masquer un répertoire ou un montage déjà utilisé."""
     p = PRODUCTS[product]
     mount = Path(p['mount'])
     if mount.is_symlink() or (mount.exists() and (not mount.is_dir() or any(mount.iterdir()))):
@@ -167,6 +167,11 @@ def check_backup_target(product):
                                 capture_output=True, text=True, timeout=15, env=ENV)
         if result.returncode != 1 or result.stdout.strip() or result.stderr.strip():
             raise RuntimeError(f'{mount} est déjà monté/déclaré ou son état ne peut pas être vérifié.')
+
+
+def check_backup_target(product):
+    check_backup_mount(product)
+    p = PRODUCTS[product]
     groups = capture(('vgs', '--noheadings', '-o', 'vg_name'))
     if p['vg'] in groups.split():
         raise RuntimeError(f'Le groupe LVM {p["vg"]} existe déjà.')
@@ -224,13 +229,210 @@ def verify_backup_disk(product, selected):
     return current[0]['name']
 
 
+def lvm_report(command, section, fields, disk=None):
+    """Lire les métadonnées sans activation ni modification, y compris les PV non enregistrés."""
+    scoped = ('--devices', disk) if disk else ()
+    raw = capture((command, *scoped, '--readonly', '--reportformat', 'json', '-o', fields))
+    return json.loads(raw)['report'][0][section]
+
+
+def recovery_disk_rows(raw):
+    """PV entier ou partition unique d'un ancien disque dédié OVA, jamais le système."""
+    for disk in json.loads(raw)['blockdevices']:
+        children = disk.get('children') or []
+        # Réutiliser les contrôles d'identité du parcours disque vierge sur le disque parent.
+        blank = {**disk, 'fstype': None, 'pttype': None, 'children': []}
+        if not empty_disk_rows(json.dumps({'blockdevices': [blank]})):
+            continue
+        if disk.get('fstype') == 'LVM2_member' and not disk.get('pttype'):
+            pv = disk
+        elif (not disk.get('fstype') and len(children) == 1
+              and children[0].get('type') == 'part' and children[0].get('fstype') == 'LVM2_member'):
+            pv = children[0]
+        else:
+            continue
+        if (pv.get('ro') not in (False, 0) or 'mountpoints' not in pv or any(pv.get('mountpoints') or [])
+                or not re.fullmatch(r'/dev/[A-Za-z0-9_.-]+', str(pv.get('name', '')))
+                or not re.fullmatch(r'[0-9]+:[0-9]+', str(pv.get('maj:min', '')))
+                or any(c.get('type') != 'lvm' or c.get('children') or any(c.get('mountpoints') or [])
+                       for c in pv.get('children') or [])):
+            continue
+        yield {**disk, 'pv_device': pv['name'], 'pv_number': pv['maj:min']}
+
+
+def available_recovery_volumes(product):
+    p = PRODUCTS[product]
+    names = {p['vg']} | ({'acm'} if product == 'ACM' else set())
+    capture(('udevadm', 'settle', '--timeout=10'))
+    raw = capture(('lsblk', '--json', '--paths', '--bytes', '--tree', '--output',
+                   'NAME,TYPE,SIZE,MODEL,SERIAL,WWN,MAJ:MIN,RO,RM,FSTYPE,PTTYPE,MOUNTPOINTS,PKNAME'))
+    volumes = []
+    for disk in recovery_disk_rows(raw):
+        name = disk['pv_device']
+        pv = lvm_report('pvs', 'pv', 'pv_name,pv_uuid,vg_name,vg_uuid', name)
+        if len(pv) != 1 or pv[0]['vg_name'] not in names:
+            continue
+        vg = lvm_report('vgs', 'vg', 'vg_name,vg_uuid,pv_count,lv_count,vg_attr', name)
+        lv = lvm_report('lvs', 'lv', 'vg_name,vg_uuid,lv_name,lv_uuid,lv_attr,segtype', name)
+        if (len(vg) != 1 or len(lv) != 1 or vg[0]['vg_name'] != pv[0]['vg_name']
+                or vg[0]['pv_count'] != '1' or vg[0]['lv_count'] != '1'
+                or vg[0]['vg_attr'][0:1] != 'w' or vg[0]['vg_attr'][2:4] != '--'
+                or lv[0]['lv_name'] != p['lv'] or lv[0]['segtype'] != 'linear'
+                or lv[0]['lv_attr'][:2] != '-w'
+                or pv[0]['vg_uuid'] != vg[0]['vg_uuid'] or lv[0]['vg_uuid'] != vg[0]['vg_uuid']):
+            raise RuntimeError('Ancien groupe de sauvegarde incomplet ou disposition non prise en charge.')
+        volumes.append({**disk, 'recovery': True, 'vg_name': vg[0]['vg_name'], 'pv_uuid': pv[0]['pv_uuid'],
+                        'vg_uuid': vg[0]['vg_uuid'], 'lv_uuid': lv[0]['lv_uuid']})
+    # Deux copies d'un même VG (clonage compris) ne sont jamais proposées.
+    if len(volumes) > 1:
+        raise RuntimeError('Plusieurs disques de sauvegarde sont présents ; déconnecter les autres.')
+    if volumes:
+        existing = lvm_report('vgs', 'vg', 'vg_name,vg_uuid')
+        if any(g['vg_name'] == volumes[0]['vg_name'] and g['vg_uuid'] != volumes[0]['vg_uuid']
+               for g in existing):
+            raise RuntimeError('Un autre groupe LVM de même nom est présent.')
+    return volumes
+
+
+def recovery_identity(volume):
+    return (*disk_identity(volume), *(volume[k] for k in ('pv_device', 'pv_number', 'pv_uuid', 'vg_name', 'vg_uuid', 'lv_uuid')))
+
+
+def verify_recovery(product, selected):
+    check_backup_mount(product)
+    current = available_recovery_volumes(product)
+    if len(current) != 1 or recovery_identity(current[0]) != recovery_identity(selected):
+        raise RuntimeError('Le disque de récupération a changé ou n’est plus disponible.')
+    return current[0]
+
+
+def recovery_device(product, selected):
+    """Vérifier que le mapper activé représente exactement le PV et le LV sélectionnés."""
+    p = PRODUCTS[product]
+    device = f"/dev/{selected['vg_name']}/{p['lv']}"
+    info = os.stat(device)
+    if not stat.S_ISBLK(info.st_mode):
+        raise RuntimeError('Volume de sauvegarde non bloc.')
+    sysdev = Path('/sys/dev/block') / f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}'
+    expected = 'LVM-' + (selected['vg_uuid'] + selected['lv_uuid']).replace('-', '')
+    if (sysdev / 'dm/uuid').read_text(encoding='ascii').strip() != expected:
+        raise RuntimeError('Identité du volume logique différente.')
+    slaves = [(child / 'dev').read_text(encoding='ascii').strip() for child in (sysdev / 'slaves').iterdir()]
+    if slaves != [selected['pv_number']]:
+        raise RuntimeError('Le volume logique ne dépend pas exclusivement du disque sélectionné.')
+    fs = dict(line.split('=', 1) for line in capture(('blkid', '-p', '-o', 'export', device)).splitlines()
+              if '=' in line)
+    if fs.get('TYPE') != 'xfs' or not re.fullmatch(r'[0-9a-fA-F-]{36}', fs.get('UUID', '')):
+        raise RuntimeError('Système de fichiers XFS non reconnu.')
+    return device, fs['UUID']
+
+
+def activate_recovery(product, selected):
+    verify_recovery(product, selected)
+    p = PRODUCTS[product]
+    run(('lvchange', '--devices', selected['pv_device'], '-ay', f"{selected['vg_name']}/{p['lv']}"), noninteractive=True)
+    capture(('udevadm', 'settle', '--timeout=10'))
+    verify_recovery(product, selected)
+    return recovery_device(product, selected)
+
+
+def recovery_archives(root, product):
+    """Lister seulement les archives régulières du produit, sans lire leur contenu."""
+    folder = root if product == 'ARP' else root / 'archives'
+    if folder.is_symlink() or not folder.is_dir():
+        return []
+    pattern = (r'rpadmin-[A-Za-z0-9._-]+\.rpbk' if product == 'ARP'
+               else r'acm-[A-Za-z0-9._-]+\.acmbk')
+    archives = []
+    for path in folder.iterdir():
+        if re.fullmatch(pattern, path.name):
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                archives.append((info.st_mtime, path.name, info.st_size))
+    return sorted(archives, reverse=True)
+
+
+def preview_recovery(product, selected):
+    device, uuid = activate_recovery(product, selected)
+    folder = Path(tempfile.mkdtemp(prefix='akronym-recovery-', dir='/run'))
+    try:
+        # norecovery interdit la relecture du journal XFS lors de cette inspection.
+        run(('mount', '-t', 'xfs', '-o', 'ro,norecovery,nosuid,nodev,noexec', '--', device, str(folder)))
+        try:
+            archives = recovery_archives(folder, product)
+        finally:
+            run(('umount', '--', str(folder)))
+    finally:
+        # Jamais de suppression récursive d'un point de montage, même en cas d'échec.
+        folder.rmdir()
+    return uuid, archives
+
+
+def choose_storage(product, direct):
+    """Préférer une sauvegarde existante à tout formatage, sur OVA comme sur Rocky."""
+    try:
+        volumes = available_recovery_volumes(product)
+        if volumes:
+            check_backup_mount(product)
+            volume = volumes[0]
+            print(f'\nAncien disque de sauvegarde {product} détecté : {describe_disk(volume)}')
+            print('  1. Consulter les sauvegardes sans écrire sur le disque')
+            print('  0. Ne pas utiliser ce disque (aucun formatage)')
+            if input('Choix [0] : ').strip() != '1':
+                return None
+            uuid, archives = preview_recovery(product, volume)
+            if not archives:
+                print('Aucune archive reconnue. Le disque ne sera pas monté en écriture.')
+                return None
+            print(f'{len(archives)} archive(s) trouvée(s), les 20 plus récentes (intégrité non vérifiée) :')
+            for _, name, size in archives[:20]:
+                print(f'  {name} ({size / 1024**2:.1f} Mio)')
+            p = PRODUCTS[product]
+            expected = f"MONTER /dev/{volume['vg_name']}/{p['lv']}"
+            print('Conserver une copie indépendante des archives avant de poursuivre : '
+                  'le produit pourra ensuite écrire sur ce disque et appliquer sa rétention.')
+            if input(f'Pour remonter sans formatage, saisir exactement « {expected} » : ').strip() != expected:
+                return None
+            return {**volume, 'fs_uuid': uuid}
+        return choose_backup_disk(product)
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f'Préparation du stockage impossible : {exc}. Aucun disque ne sera formaté.') from exc
+    return None
+
+
+def mount_recovery(product, selected):
+    """Réutiliser le volume existant, sans pvcreate/vgcreate/lvcreate/mkfs."""
+    device, uuid = activate_recovery(product, selected)
+    if uuid != selected['fs_uuid']:
+        raise RuntimeError('Le système de fichiers a changé depuis la consultation.')
+    p = PRODUCTS[product]
+    # Rocky 10 utilise généralement un fichier local de périphériques LVM.
+    config = capture(('lvmconfig', '--type', 'full', 'devices/use_devicesfile'))
+    if re.search(r'use_devicesfile\s*=\s*1\b', config):
+        run(('lvmdevices', '--adddev', selected['pv_device']), noninteractive=True)
+    elif not re.search(r'use_devicesfile\s*=\s*0\b', config):
+        raise RuntimeError('Configuration du fichier de périphériques LVM inconnue.')
+    verify_recovery(product, selected)
+    if recovery_device(product, selected) != (device, uuid):
+        raise RuntimeError('Le volume a changé avant son montage.')
+    run(('install', '-d', '-m', '0750', p['mount']))
+    run(('mount', '-t', 'xfs', '-o', 'nosuid,nodev,noexec', '--', device, p['mount']))
+    with open('/etc/fstab', 'a', encoding='ascii') as handle:
+        handle.write(f"{device} {p['mount']} xfs defaults,nofail,nosuid,nodev,noexec 0 0\n")
+    # Ne pas relabelliser récursivement les anciennes archives ; le produit traite ses permissions.
+    print(f'Disque de sauvegarde {product} remonté sans formatage.')
+    menu = 'Sauvegardes' if product == 'ARP' else 'Sauvegarde et restauration'
+    print(f'Après installation : Administration > {menu}, sélectionner une archive '
+          'et renseigner sa clé de restauration d’origine.')
+
+
 def plan(product, disk, direct=False):
     """Commandes de préparation (argv), dans l'ordre ; sans le disque, pas de volume de sauvegarde."""
     p = PRODUCTS[product]
     lv = f"/dev/{p['vg']}/{p['lv']}"
     steps = []
     if disk:
-        steps += [('pvcreate', disk) if direct else ('pvcreate', '-y', disk), ('vgcreate', p['vg'], disk),
+        steps += [('pvcreate', disk), ('vgcreate', p['vg'], disk),
                   ('lvcreate', '-y', '-l', '100%FREE', '-n', p['lv'], p['vg']), ('mkfs.xfs', '-q', lv),
                   ('install', '-d', '-m', '0750', p['mount'])]
     steps += [('useradd', '-m', '-G', 'wheel', '-c', p['gecos'], p['account']), ('passwd', '-l', p['account']),
@@ -246,7 +448,10 @@ def run(argv, *, noninteractive=False):
 
 
 def apply(product, disk, direct=False):
-    if direct and disk is not None:
+    if isinstance(disk, dict) and disk.get('recovery'):
+        mount_recovery(product, disk)
+        disk = None
+    elif disk is not None:
         disk = verify_backup_disk(product, disk)
     steps, fstab = plan(product, disk, direct=direct)
     for argv in steps:
@@ -256,7 +461,7 @@ def apply(product, disk, direct=False):
                 continue                      # relance après un arrêt : compte déjà créé
             except KeyError:
                 pass
-        if direct and argv[0] == 'pvcreate':
+        if argv[0] == 'pvcreate':
             # Aucun -y/-ff : une signature imprévue ne doit jamais pouvoir être confirmée.
             run(argv, noninteractive=True)
         else:
@@ -647,16 +852,9 @@ def main(argv):
                 sys.exit('Installation annulée ; aucun choix définitif effectué.')
     if not bundled(product):
         sys.exit('Kit non disponible, aucun disque ou compte modifié.')
-    disk = None
+    disk = choose_storage(product, direct)
     if direct:
-        disk = choose_backup_disk(product)
         print('Attention : l’assistant du produit demandera les paramètres réseau définitifs ; utiliser la console locale.')
-    else:
-        lsblk = subprocess.run(('lsblk', '-J', '-p', '-o', 'NAME,TYPE,FSTYPE,RO'), capture_output=True, text=True,
-                               check=True, env=ENV).stdout
-        disk = data_disk(lsblk)
-        if not disk:
-            print('Second disque vide introuvable : les sauvegardes resteront sur le disque système.')
     return apply(product, disk, direct=direct)
 
 
@@ -665,3 +863,5 @@ if __name__ == '__main__':
         sys.exit(main(sys.argv[1:]))
     except (KeyboardInterrupt, EOFError):
         sys.exit(130)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        sys.exit(f'Installation interrompue : {exc}')

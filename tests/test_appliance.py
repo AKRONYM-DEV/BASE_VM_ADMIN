@@ -178,6 +178,7 @@ class Choice(unittest.TestCase):
                 patch.object(self.choice, 'bundled', return_value=True), \
                 patch.object(self.choice.pwd, 'getpwnam', side_effect=KeyError), \
                 patch.object(self.choice, 'data_disk') as disk, \
+                patch.object(self.choice, 'available_recovery_volumes', return_value=[]), \
                 patch.object(self.choice, 'choose_backup_disk', return_value=None) as choose, \
                 patch.object(self.choice, 'apply', return_value=0) as apply:
             args = ['--installation-directe', '--produit', 'ARP']
@@ -338,6 +339,151 @@ class BackupDisk(unittest.TestCase):
             check.assert_called_once_with('ARP', self.empty)
             command.assert_called_once_with(('pvcreate', '/dev/sdb'), noninteractive=True)
 
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        self.choice = load('choix-produit')
+        self.pv = {'name': '/dev/sdb', 'type': 'disk', 'size': 20*1024**3, 'model': 'Virtual disk',
+                   'serial': 'backup-b', 'wwn': None, 'maj:min': '8:16', 'ro': False, 'rm': False,
+                   'fstype': 'LVM2_member', 'pttype': None, 'mountpoints': [None], 'pkname': None}
+        self.selected = {**self.pv, 'recovery': True, 'pv_device': '/dev/sdb', 'pv_number': '8:16',
+                         'vg_name': 'rpadmin', 'vg_uuid': 'vg-uuid', 'pv_uuid': 'pv-uuid', 'lv_uuid': 'lv-uuid'}
+        self.uuid = '12345678-1234-1234-1234-123456789abc'
+
+    def inventory(self, *rows):
+        return json.dumps({'blockdevices': list(rows)})
+
+    def reports(self, name='rpadmin', pv_count='1'):
+        return [[{'pv_name': '/dev/sdb', 'pv_uuid': 'pv-uuid', 'vg_name': name, 'vg_uuid': 'vg-uuid'}],
+                [{'vg_name': name, 'vg_uuid': 'vg-uuid', 'pv_count': pv_count, 'lv_count': '1',
+                  'vg_attr': 'wz--n-'}],
+                [{'vg_name': name, 'vg_uuid': 'vg-uuid', 'lv_name': 'sauvegardes', 'lv_uuid': 'lv-uuid',
+                  'lv_attr': '-wi-------', 'segtype': 'linear'}],
+                [{'vg_name': name, 'vg_uuid': 'vg-uuid'}]]
+
+    def test_inventory_recognizes_dedicated_pv_and_one_partition_but_not_system(self):
+        part = dict(self.pv, name='/dev/sdc1', type='part', **{'maj:min': '8:33'}, pkname='/dev/sdc')
+        parent = dict(self.pv, name='/dev/sdc', fstype=None, pttype='gpt', children=[part])
+        system = dict(parent, name='/dev/sda', children=[part, {'type': 'part', 'mountpoints': ['/boot']}])
+        mounted = dict(self.pv, children=[{'type': 'lvm', 'mountpoints': ['/']}])
+        result = list(self.choice.recovery_disk_rows(self.inventory(self.pv, parent, system, mounted)))
+        self.assertEqual([r['pv_device'] for r in result], ['/dev/sdb', '/dev/sdc1'])
+        self.assertEqual(result[1]['pv_number'], '8:33')
+
+    def test_scoped_reports_and_legacy_acm(self):
+        for product, group in [('ARP', 'rpadmin'), ('ACM', 'vg_sauvegarde'), ('ACM', 'acm')]:
+            with patch.object(self.choice, 'capture', side_effect=['', self.inventory(self.pv)]), \
+                    patch.object(self.choice, 'lvm_report', side_effect=self.reports(group)) as report:
+                result = self.choice.available_recovery_volumes(product)
+                self.assertEqual(len(result), 1)
+                self.assertEqual(result[0]['vg_name'], group)
+                self.assertEqual(report.call_args_list[0].args[-1], '/dev/sdb')
+
+    def test_wrong_product_incomplete_group_and_conflict(self):
+        with patch.object(self.choice, 'capture', side_effect=['', self.inventory(self.pv)]), \
+                patch.object(self.choice, 'lvm_report', side_effect=self.reports('vg_sauvegarde')):
+            self.assertEqual(self.choice.available_recovery_volumes('ARP'), [])
+        cases = [self.reports(pv_count='2'), [*self.reports()[:3], [{'vg_name': 'rpadmin', 'vg_uuid': 'other'}]]]
+        for reports in cases:
+            with patch.object(self.choice, 'capture', side_effect=['', self.inventory(self.pv)]), \
+                    patch.object(self.choice, 'lvm_report', side_effect=reports):
+                with self.assertRaises(RuntimeError):
+                    self.choice.available_recovery_volumes('ARP')
+
+    def test_duplicates_refused(self):
+        with patch.object(self.choice, 'capture', side_effect=['', self.inventory(self.pv, dict(self.pv, name='/dev/sdc'))]), \
+                patch.object(self.choice, 'lvm_report', side_effect=self.reports()[:3]*2):
+            with self.assertRaises(RuntimeError):
+                self.choice.available_recovery_volumes('ARP')
+
+    def test_preview_only_regular_archives_for_product(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'rpadmin-20261219.rpbk').write_text('archive')
+            (root/'rpadmin-symlink.rpbk').symlink_to('/etc/passwd')
+            (root/'rpadmin-dir.rpbk').mkdir()
+            (root/'archives').mkdir()
+            (root/'archives'/'acm-lab-20261219-010000-auto.acmbk').write_text('archive')
+            self.assertEqual([a[1] for a in self.choice.recovery_archives(root, 'ARP')], ['rpadmin-20261219.rpbk'])
+            self.assertEqual([a[1] for a in self.choice.recovery_archives(root, 'ACM')], ['acm-lab-20261219-010000-auto.acmbk'])
+
+    def test_preview_readonly_no_log_replay_unmounts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)/'preview'
+            tmp.mkdir()
+            with patch.object(self.choice, 'activate_recovery', return_value=('/dev/rpadmin/sauvegardes', self.uuid)), \
+                    patch.object(self.choice.tempfile, 'mkdtemp', return_value=str(tmp)), \
+                    patch.object(self.choice, 'run') as command:
+                self.assertEqual(self.choice.preview_recovery('ARP', self.selected), (self.uuid, []))
+                self.assertEqual(command.call_args_list[0].args[0],
+                                 ('mount', '-t', 'xfs', '-o', 'ro,norecovery,nosuid,nodev,noexec', '--',
+                                  '/dev/rpadmin/sauvegardes', str(tmp)))
+                self.assertEqual(command.call_args_list[1].args[0], ('umount', '--', str(tmp)))
+                self.assertFalse(tmp.exists())
+
+    def test_skip_or_confirm_recovery_never_offers_format(self):
+        with patch.object(self.choice, 'available_recovery_volumes', return_value=[self.selected]), \
+                patch.object(self.choice, 'check_backup_mount'), \
+                patch.object(self.choice, 'choose_backup_disk') as fresh, \
+                patch.object(self.choice, 'preview_recovery', return_value=(self.uuid, [(0, 'rpadmin-test.rpbk', 512)])) as preview:
+            with patch('builtins.input', return_value='0'):
+                self.assertIsNone(self.choice.choose_storage('ARP', False))
+            preview.assert_not_called()
+            for mode in [True, False]:
+                with patch('builtins.input', side_effect=['1', 'FORMATER /dev/sdb']):
+                    self.assertIsNone(self.choice.choose_storage('ARP', mode))
+                with patch('builtins.input', side_effect=['1', 'MONTER /dev/rpadmin/sauvegardes']):
+                    self.assertEqual(self.choice.choose_storage('ARP', mode), {**self.selected, 'fs_uuid': self.uuid})
+            fresh.assert_not_called()
+
+    def test_failed_or_empty_preview_never_falls_back_to_format(self):
+        for result in (RuntimeError('XFS damaged'), (self.uuid, [])):
+            with patch.object(self.choice, 'available_recovery_volumes', return_value=[self.selected]), \
+                    patch.object(self.choice, 'check_backup_mount'), \
+                    patch.object(self.choice, 'choose_backup_disk') as fresh, \
+                    patch.object(self.choice, 'preview_recovery', side_effect=[result]), \
+                    patch('builtins.input', return_value='1'):
+                if isinstance(result, RuntimeError):
+                    with self.assertRaises(RuntimeError):
+                        self.choice.choose_storage('ARP', False)
+                else:
+                    self.assertIsNone(self.choice.choose_storage('ARP', False))
+                fresh.assert_not_called()
+
+    def test_changed_identity_aborts_before_activation(self):
+        with patch.object(self.choice, 'check_backup_mount'), \
+                patch.object(self.choice, 'available_recovery_volumes', return_value=[dict(self.selected, pv_uuid='other')]), \
+                patch.object(self.choice, 'run') as command:
+            with self.assertRaises(RuntimeError):
+                self.choice.activate_recovery('ARP', self.selected)
+            command.assert_not_called()
+
+    def test_final_mount_never_formats_and_checks_xfs_uuid(self):
+        device = '/dev/rpadmin/sauvegardes'
+        with patch.object(self.choice, 'activate_recovery', return_value=(device, self.uuid)), \
+                patch.object(self.choice, 'verify_recovery'), \
+                patch.object(self.choice, 'recovery_device', return_value=(device, self.uuid)), \
+                patch.object(self.choice, 'capture', return_value='use_devicesfile=1'), \
+                patch.object(self.choice, 'run') as command, \
+                patch('builtins.open', unittest.mock.mock_open()) as fstab:
+            with self.assertRaises(RuntimeError):
+                self.choice.mount_recovery('ARP', dict(self.selected, fs_uuid='other'))
+            command.assert_not_called()
+            self.choice.mount_recovery('ARP', dict(self.selected, fs_uuid=self.uuid))
+            self.assertEqual([c.args[0][0] for c in command.call_args_list], ['lvmdevices', 'install', 'mount'])
+            fstab().write.assert_called_once_with(device + ' /var/backups/rpadmin xfs defaults,nofail,nosuid,nodev,noexec 0 0\n')
+
+    def test_apply_recovery_does_not_run_formatting_plan(self):
+        for direct in (True, False):
+            with patch.object(self.choice, 'mount_recovery') as mount, \
+                    patch.object(self.choice, 'plan', side_effect=RuntimeError('stop after storage')) as plan, \
+                    patch.object(self.choice, 'verify_backup_disk') as fresh:
+                with self.assertRaises(RuntimeError):
+                    self.choice.apply('ARP', self.selected, direct=direct)
+                mount.assert_called_once_with('ARP', self.selected)
+                plan.assert_called_once_with('ARP', None, direct=direct)
+                fresh.assert_not_called()
 
 
 class Online(unittest.TestCase):
