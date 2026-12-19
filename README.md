@@ -33,3 +33,7 @@ Une étiquette `vX.Y.Z` par version ; [CHANGELOG.md](CHANGELOG.md).
 Internet chez le client). Avec des clés publiques de signature embarquées, le premier démarrage actualise le
 catalogue depuis BASE_VM_ADMIN public, puis propose une release signée du dépôt privé choisi (clé SSH de
 déploiement propre à la VM). Pas de jeton GitHub embarqué. Voir [docs/appliance.md](docs/appliance.md).
+
+Sur une Rocky Linux 10 x86_64 neuve (Proxmox, KVM, Hyper-V, physique…), utiliser
+`appliance/installer-rocky.sh --signataires FICHIER` depuis une release authentifiée : même catalogue,
+mêmes clés de déploiement, sans OVA ni outils VMware. Voir [installation directe](docs/appliance.md#installation-directe-sur-rocky-linux).

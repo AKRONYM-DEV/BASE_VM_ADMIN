@@ -2,6 +2,10 @@
 
 ## 0.6.0
 
+- **Installation directe sur Rocky Linux 10 x86_64** : `appliance/installer-rocky.sh` (Proxmox, KVM,
+  Hyper-V ou serveur physique), même catalogue et mêmes kits signés, sans VMware, sans formatage de disque
+  ni reconfiguration réseau par le socle. Assistant final du produit sur console graphique ou série.
+
 - Premier démarrage en ligne facultatif : réseau DHCP ou OVF, recherche de la dernière étiquette stable du
   socle public et chargement de son sélecteur signé (catalogue extensible). L'OVA embarquée reste le secours.
 - Distribution des produits privés : clé SSH Ed25519 générée sur chaque VM et réutilisée par ARP/ACM ;

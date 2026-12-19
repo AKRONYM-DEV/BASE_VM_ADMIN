@@ -8,8 +8,9 @@ ARP est exposé (DMZ), ACM détient l'autorité de certification et les clés pr
 version publiée depuis le dépôt privé du produit. Le catalogue est le sélecteur de la dernière release stable
 signée du dépôt public BASE_VM_ADMIN ; le socle n'écrase pas l'ancien sélecteur embarqué.
 
-Sur un autre hyperviseur (KVM, Proxmox, Hyper-V…), installer Rocky Linux 10.3 puis le produit avec son
-`install/prepare.sh` (README de chaque produit) : l'OVA ne sert qu'à vSphere.
+Sur un autre hyperviseur (KVM, Proxmox, Hyper-V…) ou un serveur physique, installer Rocky Linux 10 x86_64
+(10.3 recommandé), puis utiliser l'[installateur universel Rocky](#installation-directe-sur-rocky-linux).
+L'OVA reste spécifique à vSphere ; l'installateur direct n'a besoin d'aucun outil VMware.
 
 | | |
 |---|---|
@@ -129,6 +130,66 @@ après installation (à configurer dans chaque produit). Le port SSH 22 et l'acc
 
 Le choix est définitif pour la VM (`/etc/akronym-appliance/produit`). Pour l'autre produit : redéployer l'OVA.
 
+## Installation directe sur Rocky Linux
+
+Pour les infrastructures hors VMware : une installation **neuve et dédiée** de Rocky Linux 10 x86_64
+(minimale, version 10.3 recommandée), avec NetworkManager, une adresse IP, une passerelle, DNS, SELinux
+Enforcing et firewalld actif. Prévoir une seule carte Ethernet connectée, sans pont, VLAN ni bond dans
+l’OS invité (limite des assistants ARP et ACM actuels). Une console locale, graphique ou série Linux,
+doit rester accessible.
+Dimensionner la machine comme pour l'OVA ; prévoir un vTPM si ACM doit déverrouiller automatiquement son
+coffre. Ce script n'est pas destiné aux conteneurs ni aux installations de produits déjà en service.
+
+Le point d'entrée est `appliance/installer-rocky.sh`. Le script installe les dépendances communes (dont
+Git, Python, OpenSSH et createrepo_c), installe le sélecteur commun, consulte la dernière release stable
+signée du catalogue public, puis lance **le même parcours de sélection et de clé GitHub** que l'OVA. Il
+télécharge le kit du produit privé sélectionné ; il n'existe pas de kit de secours embarqué sur une Rocky
+neuve. Le réseau actuel sert au téléchargement, sans reconfiguration DHCP ou OVF par le socle.
+
+### Récupérer le script en vérifiant sa provenance
+
+Depuis AKRONYM, communiquer à l'opérateur la **clé publique de signature** par un canal de confiance
+indépendant du téléchargement. Ne copier aucune clé privée de signature sur la VM.
+Par exemple, placer la clé publique dans `~/akronym-release-signing.pub`, puis, une fois la version 0.6.0
+publiée avec un tag SSH signé, depuis la console de la nouvelle Rocky :
+
+```bash
+sudo dnf -y install git openssh-clients
+(
+    set -e
+    git clone --no-checkout https://github.com/AKRONYM-DEV/BASE_VM_ADMIN.git BASE_VM_ADMIN
+    SIGNERS=$(mktemp)
+    trap 'rm -f -- "$SIGNERS"' EXIT
+    awk 'NF && $1 !~ /^#/ {printf "akronym namespaces=\"git\" %s %s\n", $1, $2}' "$HOME/akronym-release-signing.pub" > "$SIGNERS"
+    test -s "$SIGNERS"
+    git -C BASE_VM_ADMIN -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-tag refs/tags/v0.6.0
+    git -C BASE_VM_ADMIN checkout --detach refs/tags/v0.6.0
+    sudo bash BASE_VM_ADMIN/appliance/installer-rocky.sh --signataires "$HOME/akronym-release-signing.pub"
+)
+```
+
+Le tag 0.6.0 est le point d'entrée initial ; le sélecteur pourra charger une version signée du socle
+plus récente au lancement. Ne pas exécuter directement un script téléchargé depuis la branche main.
+Le paramètre facultatif `--produit ARP` (`--produit ACM`, etc.) présélectionne le produit.
+Sélectionner le canal stable ou bêta, déclarer la clé publique de déploiement sur le dépôt privé
+correspondant et confirmer le téléchargement. La signature de la release du produit reste obligatoire.
+
+### Assistant final, réseau et sauvegardes
+
+- Le socle ne formate **aucun disque** sur une Rocky déjà installée, ne modifie pas `/etc/fstab` et ne
+  supprime pas de kit ou de clé concernant un autre produit. Préparer séparément un volume de sauvegarde
+  si souhaité (`/var/backups/rpadmin` pour ARP, `/var/backups/akronym-cm` pour ACM) avant de poursuivre.
+- Les assistants actuels des produits configurent le réseau définitif (ils peuvent remplacer les
+  profils NetworkManager Ethernet), le nom d'hôte et les mots de passe. Ne pas les lancer dans un
+  pseudo-terminal SSH : une connexion peut être coupée. Si l'installateur a été lancé sur une console
+  locale Linux, il y ouvre directement l'assistant ; depuis SSH, il bascule l'assistant sur tty1.
+- L'assistant web reste celui du produit (adresse et code d'accès affichés sur la console).
+- Si le choix est interrompu avant la préparation, relancer le script (la même clé SSH sera conservée).
+  Après le choix définitif, reprendre depuis la console avec
+  `sudo /usr/local/sbin/arp-premier-demarrage` ou `sudo /usr/local/sbin/acm-premier-demarrage`.
+  Ne pas relancer un deuxième assistant si l'unité est déjà active sur tty1 : utiliser cette console.
+- Une fois installé, les mises à jour sont gérées par le produit comme avec l'OVA.
+
 ## Mises à jour
 
 L'appliance installée est une installation normale du produit : mises à jour depuis son interface. Le sélecteur
@@ -139,7 +200,7 @@ d'une évolution de base incompatible (OS, matériel, clés de confiance, kits h
 
 Intégrer le nouveau produit au catalogue `PRODUCTS` de `appliance/choix-produit.py`, avec son dépôt privé
 sous AKRONYM-DEV, son dossier de kit sous /opt, le sous-dossier de clonage, sa clé SSH, son compte, son volume
-de sauvegarde, son service et ses fichiers d'assistant. Le dépôt produit contient `VERSION` et
+de sauvegarde, son service, le chemin de son assistant (`assistant`) et ses fichiers d'assistant. Le dépôt produit contient `VERSION` et
 `appliance/kit.sh DOSSIER_HORS_LIGNE installer` qui prépare les dépendances et installe son assistant non
 activé, comme ARP/ACM. Il doit utiliser la même clé de déploiement pour ses propres mises à jour et vérifier
 les dépendances téléchargées. Publier des tags signés compatibles du produit et une nouvelle release stable

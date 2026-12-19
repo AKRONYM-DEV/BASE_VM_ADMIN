@@ -9,7 +9,7 @@ Produit lu dans la propriété OVF « vm.role » (vCenter) ; sinon demandé sur 
   - kit, assistant et version de l'autre produit supprimés : un seul produit par VM ;
   - assistant du produit choisi activé et lancé (réseau, puis installation dans le navigateur).
 
-    akronym-choix-produit [--produit NOM] [--hors-ligne]
+    akronym-choix-produit [--produit NOM] [--hors-ligne | --installation-directe]
 """
 import argparse
 import ipaddress
@@ -40,12 +40,14 @@ ENV = {'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin', 'LANG': 'C.U
 PRODUCTS = {
     'ARP': {'title': 'ARP - AKRONYM Reverse Proxy (reverse proxy Nginx redondé, exposé)',
             'repository': 'REVERSE-PROXY', 'checkout': 'ARP', 'key': '/root/.ssh/arp_deploy',
+            'assistant': '/usr/local/sbin/arp-premier-demarrage',
             'kit': '/opt/arp-kit', 'service': 'arp-premier-demarrage.service', 'account': 'arpadmin',
             'gecos': 'Administrateur ARP', 'vg': 'rpadmin', 'lv': 'sauvegardes', 'mount': '/var/backups/rpadmin',
             'files': ('/usr/local/sbin/arp-premier-demarrage', '/usr/sbin/arp-installer',
                       '/etc/systemd/system/arp-premier-demarrage.service', '/etc/arp-kit.version')},
     'ACM': {'title': 'ACM - AKRONYM Certificate Manager (certificats et PKI, interne)',
             'repository': 'ACM', 'checkout': 'ACM', 'key': '/root/.ssh/acm_deploy',
+            'assistant': '/usr/local/sbin/acm-premier-demarrage',
             'kit': '/opt/akronym-cm-kit', 'service': 'acm-premier-demarrage.service', 'account': 'acmadmin',
             'gecos': 'Administrateur ACM', 'vg': 'vg_sauvegarde', 'lv': 'sauvegardes',
             'mount': '/var/backups/akronym-cm',
@@ -86,9 +88,11 @@ def data_disk(lsblk_json):
     return empty[0]['name'] if len(empty) == 1 else None
 
 
-def plan(product, disk):
+def plan(product, disk, direct=False):
     """Commandes de préparation (argv), dans l'ordre ; sans le disque, pas de volume de sauvegarde."""
     p = PRODUCTS[product]
+    if direct and disk:
+        raise ValueError('Installation directe : aucun disque ne peut être formaté.')
     lv = f"/dev/{p['vg']}/{p['lv']}"
     steps = []
     if disk:
@@ -97,7 +101,7 @@ def plan(product, disk):
                   ('install', '-d', '-m', '0750', p['mount'])]
     steps += [('useradd', '-m', '-G', 'wheel', '-c', p['gecos'], p['account']), ('passwd', '-l', p['account']),
               *[('rm', '-rf', '--', other['kit'], *other['files'], other['key'], other['key'] + '.pub')
-                for name, other in PRODUCTS.items() if name != product],
+                for name, other in PRODUCTS.items() if name != product and not direct],
               ('systemctl', 'daemon-reload'), ('systemctl', 'enable', p['service'])]
     return steps, (f"{lv} {p['mount']} xfs defaults,nofail 0 0\n" if disk else None)
 
@@ -107,8 +111,8 @@ def run(argv):
     subprocess.run(argv, check=True, env=ENV)
 
 
-def apply(product, disk):
-    steps, fstab = plan(product, disk)
+def apply(product, disk, direct=False):
+    steps, fstab = plan(product, disk, direct=direct)
     for argv in steps:
         if argv[0] == 'useradd':
             try:
@@ -126,8 +130,27 @@ def apply(product, disk):
     DONE.write_text(product + '\n', encoding='ascii')
     os.chmod(DONE, 0o644)
     run(('systemctl', 'disable', 'akronym-premier-demarrage.service'))
-    # L'assistant du produit prend la console dès la fin de ce programme.
+    # En installation directe, conserver l'accès à une console série éventuelle. Un SSH/PTY
+    # n'est pas sûr pour l'assistant existant : celui-ci remplace les profils réseau.
+    if direct and local_console():
+        print(f'{product} : ouverture de l’assistant sur cette console.', flush=True)
+        return subprocess.run((PRODUCTS[product]['assistant'],), env=ENV).returncode
+    print(f'{product} : poursuivre sur la console locale tty1 (pas sur SSH).', flush=True)
     run(('systemctl', '--no-block', 'start', PRODUCTS[product]['service']))
+    return 0
+
+
+def local_console():
+    """Reconnaître les consoles graphiques et série Linux ; jamais un pseudo-terminal SSH."""
+    console = r'/dev/(?:tty[0-9]+|ttyS[0-9]+|hvc[0-9]+|xvc[0-9]+)'
+    try:
+        if re.fullmatch(console, os.ttyname(sys.stdin.fileno())):
+            return True
+    except (OSError, ValueError):
+        pass
+    # Sudo avec use_pty expose un /dev/pts à l'assistant, même si la session d'origine
+    # est sur une console physique/série. SUDO_TTY permet de retrouver son origine.
+    return bool(re.fullmatch(console, os.environ.get('SUDO_TTY', '')))
 
 
 def capture(argv, *, env=ENV, timeout=30):
@@ -208,6 +231,20 @@ def clone_verified(url, tag, target, key=None, timeout=300):
     return target
 
 
+def check_direct_network():
+    """Les assistants ARP/ACM actuels remplacent les profils Ethernet : refuser une topologie ambiguë."""
+    output = capture(('nmcli', '-t', '--escape', 'no', '-f', 'DEVICE,TYPE,STATE', 'device', 'status'))
+    devices = [line.rsplit(':', 2) for line in output.splitlines()]
+    devices = [row for row in devices if len(row) == 3]
+    ethernet = [row for row in devices if row[1] == 'ethernet']
+    if len(ethernet) != 1 or ethernet[0][2] != 'connected':
+        raise RuntimeError('Installation directe : une seule interface Ethernet connectée est requise.')
+    if any(kind not in ('ethernet', 'loopback') and state.startswith('connected')
+           for _, kind, state in devices):
+        raise RuntimeError('Réseau complexe détecté (pont, VLAN, bond, etc.). '
+                           'Les assistants actuels requièrent un réseau Ethernet simple.')
+
+
 def configure_network(props):
     """Configurer le réseau AVANT GitHub, uniquement sur l'unique NIC de l'OVA."""
     rows = capture(('nmcli', '-t', '--escape', 'no', '-f', 'DEVICE,TYPE', 'device', 'status')).splitlines()
@@ -273,7 +310,10 @@ def refresh_base(argv):
             print(f'Socle {tag} vérifié : ouverture du catalogue actualisé.', flush=True)
             # Une fois lancé, ne pas relancer l'ancien sélecteur automatiquement après une erreur
             # (le nouveau sélecteur a pu commencer la préparation du disque et des comptes).
-            result = subprocess.run((sys.executable, '-I', str(script), '--base-actualise', *argv), env=ENV)
+            child_env = dict(ENV)
+            if '--installation-directe' in argv and local_console() and os.environ.get('SUDO_TTY'):
+                child_env['SUDO_TTY'] = os.environ['SUDO_TTY']
+            result = subprocess.run((sys.executable, '-I', str(script), '--base-actualise', *argv), env=child_env)
             raise SystemExit(result.returncode)
     except (OSError, ValueError, SyntaxError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f'Mise à jour du socle impossible : {exc}. Catalogue embarqué conservé.', flush=True)
@@ -383,21 +423,21 @@ def get_product_online(name):
             print(f'Accès ou installation de la release impossible : {exc}', flush=True)
 
 
-def ask(online=False):
+def ask(online=False, direct=False):
     names = [name for name in PRODUCTS if online or bundled(name)]
     if not names:
         raise RuntimeError('Aucun produit installable.')
     print('\nAppliance AKRONYM : produit à installer sur cette VM (un seul par VM)\n')
     for index, name in enumerate(names, 1):
         p = PRODUCTS[name]
-        status = 'kit embarqué ou GitHub' if online and bundled(name) else 'GitHub' if online else 'kit embarqué'
+        status = 'GitHub' if direct else ('kit embarqué ou GitHub' if online and bundled(name) else 'GitHub' if online else 'kit embarqué')
         print(f'  {index}. {p["title"]} ({status})')
     while True:
         answer = input('\nNuméro ou nom du produit : ').strip().upper()
         product = dict((str(i), name) for i, name in enumerate(names, 1)).get(answer, answer)
         if product in names:
-            confirm = input(f'Installer {product} ? Les autres kits seront supprimés après préparation. Taper {product} '
-                            'pour confirmer : ').strip().upper()
+            cleanup = '' if direct else ' Les autres kits seront supprimés après préparation.'
+            confirm = input(f'Installer {product} ?{cleanup} Taper {product} pour confirmer : ').strip().upper()
             if confirm == product:
                 return product
         print('Réponse non reconnue.')
@@ -407,19 +447,33 @@ def main(argv):
     if os.geteuid() != 0:
         sys.exit('À lancer en root.')
     if DONE.exists():
-        print(f'Produit déjà choisi : {DONE.read_text().strip()}.')
+        name = DONE.read_text().strip()
+        print(f'Produit déjà choisi : {name}.')
+        if name in PRODUCTS:
+            print(f'Pour reprendre un assistant interrompu : depuis la console, sudo {PRODUCTS[name]["assistant"]}')
         return 0
     parser = argparse.ArgumentParser(description='Appliance AKRONYM')
     parser.add_argument('--produit')
-    parser.add_argument('--hors-ligne', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--hors-ligne', action='store_true')
+    mode.add_argument('--installation-directe', action='store_true',
+                      help='Rocky déjà installé : réseau existant, aucun disque formaté.')
     parser.add_argument('--base-actualise', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    xml = read_ovf()
+    direct = args.installation_directe
+    if direct and not trust_configured():
+        sys.exit('Installation directe : une clé publique de signature est requise.')
+    if direct:
+        try:
+            check_direct_network()
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            sys.exit(str(exc))
+    xml = '' if direct else read_ovf()
     props = ovf_properties(xml)
     online = not args.hors_ligne and props.get('vm.catalogue') != 'Hors ligne' and trust_configured()
     if online and not args.base_actualise:
         print('Recherche du socle AKRONYM public…', flush=True)
-        online = prepare_network(props)
+        online = True if direct else prepare_network(props)
         if online:
             refresh_base(argv)
     elif not online:
@@ -429,30 +483,41 @@ def main(argv):
     if product and product not in PRODUCTS:
         sys.exit('Produit inconnu dans le catalogue.')
     if not product or (not online and not bundled(product)):
-        product = ask(online)
+        product = ask(online, direct=direct)
     else:
         print(f'\nProduit choisi : {PRODUCTS[product]["title"]}')
+    if direct:
+        # Ne jamais reprendre ni verrouiller un compte préexistant sur un système non issu de notre OVA.
+        try:
+            pwd.getpwnam(PRODUCTS[product]['account'])
+        except KeyError:
+            pass
+        else:
+            sys.exit('Compte d’administration déjà présent : utiliser une VM neuve ou vérifier la préparation interrompue.')
     if online:
-        if not bundled(product) or input('Télécharger une version depuis GitHub ? [O/n] : ').strip().upper() != 'N':
+        if direct or not bundled(product) or input('Télécharger une version depuis GitHub ? [O/n] : ').strip().upper() != 'N':
             try:
                 ready = get_product_online(product)
             except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
                 print(f'Préparation de la connexion impossible : {exc}')
                 ready = False
-            if not ready and not bundled(product):
-                sys.exit('Ce produit nécessite une release accessible et vérifiée. Redémarrer pour réessayer.')
+            if not ready and (direct or not bundled(product)):
+                sys.exit('Ce produit nécessite une release accessible et vérifiée. Relancer le sélecteur pour réessayer.')
             if not ready and input('Installer le kit embarqué à la place ? [o/N] : ').strip().upper() != 'O':
                 sys.exit('Installation annulée ; aucun choix définitif effectué.')
     if not bundled(product):
         sys.exit('Kit non disponible, aucun disque ou compte modifié.')
-    lsblk = subprocess.run(('lsblk', '-J', '-p', '-o', 'NAME,TYPE,FSTYPE,RO'), capture_output=True, text=True,
-                           check=True, env=ENV).stdout
-    disk = data_disk(lsblk)
-    if not disk:
-        print('Second disque vide introuvable : les sauvegardes resteront sur le disque système.')
-    apply(product, disk)
-    print(f'\n{product} : préparation terminée, lancement de l’assistant {product}.\n', flush=True)
-    return 0
+    disk = None
+    if direct:
+        print('Installation directe : aucune détection ni préparation automatique des disques.')
+        print('Attention : l’assistant du produit demandera les paramètres réseau définitifs ; utiliser la console locale.')
+    else:
+        lsblk = subprocess.run(('lsblk', '-J', '-p', '-o', 'NAME,TYPE,FSTYPE,RO'), capture_output=True, text=True,
+                               check=True, env=ENV).stdout
+        disk = data_disk(lsblk)
+        if not disk:
+            print('Second disque vide introuvable : les sauvegardes resteront sur le disque système.')
+    return apply(product, disk, direct=direct)
 
 
 if __name__ == '__main__':

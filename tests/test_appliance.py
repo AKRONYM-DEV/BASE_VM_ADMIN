@@ -73,6 +73,18 @@ class Kickstart(unittest.TestCase):
         self.assertIn('ExecStart=/usr/local/sbin/akronym-choix-produit', service)
 
 
+    def test_direct_installer_help_and_required_signers(self):
+        script = str(APPLIANCE / 'installer-rocky.sh')
+        subprocess.run(('bash', '-n', script), check=True)
+        help_result = subprocess.run(('bash', script, '--help'), capture_output=True, text=True, check=True)
+        self.assertIn('--signataires', help_result.stdout)
+        self.assertIn('--produit', help_result.stdout)
+        missing = subprocess.run(('bash', script), capture_output=True, text=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn('--signataires', missing.stderr)
+
+
+
 class Ovf(unittest.TestCase):
     def test_merged_descriptor(self):
         ovf = load('ovf')
@@ -140,6 +152,107 @@ class Choice(unittest.TestCase):
         self.assertFalse([s for s in steps if s[0] in ('pvcreate', 'mkfs.xfs')])
         self.assertIn('/opt/arp-kit', next(s for s in steps if s[0] == 'rm'))
         self.assertEqual(steps[-1], ('systemctl', 'enable', 'acm-premier-demarrage.service'))
+
+
+    def test_direct_plan_does_not_format_or_remove_anything(self):
+        commands, fstab = self.choice.plan('ARP', None, direct=True)
+        self.assertIsNone(fstab)
+        self.assertFalse(any(c[0] in ('pvcreate', 'vgcreate', 'lvcreate', 'mkfs.xfs', 'mount', 'rm') for c in commands))
+        self.assertIn(('systemctl', 'enable', 'arp-premier-demarrage.service'), commands)
+        with self.assertRaises(ValueError):
+            self.choice.plan('ARP', '/dev/sdb', direct=True)
+
+    def test_direct_bootstrap_skips_ovf_network_and_disks(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
+                patch.object(self.choice.os, 'geteuid', return_value=0), \
+                patch.object(self.choice, 'trust_configured', return_value=True), \
+                patch.object(self.choice, 'check_direct_network'), \
+                patch.object(self.choice, 'read_ovf') as ovf, \
+                patch.object(self.choice, 'prepare_network') as network, \
+                patch.object(self.choice, 'refresh_base') as refresh, \
+                patch.object(self.choice, 'get_product_online', return_value=True) as product, \
+                patch.object(self.choice, 'bundled', return_value=True), \
+                patch.object(self.choice.pwd, 'getpwnam', side_effect=KeyError), \
+                patch.object(self.choice, 'data_disk') as disk, \
+                patch.object(self.choice, 'apply', return_value=0) as apply:
+            args = ['--installation-directe', '--produit', 'ARP']
+            self.assertEqual(self.choice.main(args), 0)
+            ovf.assert_not_called()
+            network.assert_not_called()
+            disk.assert_not_called()
+            refresh.assert_called_once_with(args)
+            product.assert_called_once_with('ARP')
+            apply.assert_called_once_with('ARP', None, direct=True)
+
+    def test_direct_bootstrap_requires_trust_and_no_existing_account(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
+                patch.object(self.choice.os, 'geteuid', return_value=0), \
+                patch.object(self.choice, 'trust_configured', return_value=False), \
+                patch.object(self.choice, 'get_product_online') as product:
+            with self.assertRaises(SystemExit):
+                self.choice.main(['--installation-directe', '--produit', 'ARP'])
+            product.assert_not_called()
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
+                patch.object(self.choice.os, 'geteuid', return_value=0), \
+                patch.object(self.choice, 'trust_configured', return_value=True), \
+                patch.object(self.choice, 'check_direct_network'), \
+                patch.object(self.choice.pwd, 'getpwnam', return_value=object()), \
+                patch.object(self.choice, 'refresh_base'), \
+                patch.object(self.choice, 'get_product_online') as product:
+            with self.assertRaises(SystemExit):
+                self.choice.main(['--installation-directe', '--produit', 'ARP'])
+            product.assert_not_called()
+
+    def test_direct_no_fallback_to_unverified_kit(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
+                patch.object(self.choice.os, 'geteuid', return_value=0), \
+                patch.object(self.choice, 'trust_configured', return_value=True), \
+                patch.object(self.choice, 'check_direct_network'), \
+                patch.object(self.choice, 'refresh_base'), \
+                patch.object(self.choice.pwd, 'getpwnam', side_effect=KeyError), \
+                patch.object(self.choice, 'get_product_online', return_value=False), \
+                patch.object(self.choice, 'bundled', return_value=True), \
+                patch.object(self.choice, 'apply') as apply:
+            with self.assertRaises(SystemExit):
+                self.choice.main(['--installation-directe', '--produit', 'ARP'])
+            apply.assert_not_called()
+
+    def test_direct_network_rejects_ambiguous_topology(self):
+        for result in ('ens192:ethernet:disconnected\n',
+                       'ens192:ethernet:connected\nens224:ethernet:disconnected\n',
+                       'ens192:ethernet:connected\nbr0:bridge:connected\n'):
+            with patch.object(self.choice, 'capture', return_value=result):
+                with self.assertRaises(RuntimeError):
+                    self.choice.check_direct_network()
+        with patch.object(self.choice, 'capture', return_value='ens192:ethernet:connected\nlo:loopback:connected (externally)\n'):
+            self.choice.check_direct_network()
+
+    def test_direct_serial_console_handoff(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
+                patch.object(self.choice, 'plan', return_value=([], None)), \
+                patch.object(self.choice, 'run') as command, \
+                patch.object(self.choice, 'local_console', return_value=True), \
+                patch.object(self.choice.subprocess, 'run') as launch:
+            launch.return_value.returncode = 0
+            self.assertEqual(self.choice.apply('ACM', None, direct=True), 0)
+            command.assert_called_once_with(('systemctl', 'disable', 'akronym-premier-demarrage.service'))
+            launch.assert_called_once_with(('/usr/local/sbin/acm-premier-demarrage',), env=self.choice.ENV)
+
+    def test_console_detection_excludes_pseudo_terminals(self):
+        for path, expected in (('/dev/tty1', True), ('/dev/ttyS0', True), ('/dev/hvc0', True), ('/dev/pts/2', False)):
+            with patch.object(self.choice.os, 'ttyname', return_value=path), \
+                    patch.dict(self.choice.os.environ, {'SUDO_TTY': ''}):
+                self.assertEqual(self.choice.local_console(), expected, path)
+        with patch.object(self.choice.os, 'ttyname', return_value='/dev/pts/2'):
+            for origin, expected in (('/dev/ttyS0', True), ('/dev/pts/3', False)):
+                with patch.dict(self.choice.os.environ, {'SUDO_TTY': origin}):
+                    self.assertEqual(self.choice.local_console(), expected)
+
 
 
 class Online(unittest.TestCase):
