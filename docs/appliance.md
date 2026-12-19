@@ -235,9 +235,9 @@ Après le choix du même produit et la préparation de son kit :
    restauration native avant de signaler la fin de l'installation. En cas d'échec, il ne bascule
    pas vers une installation neuve.
    - ARP : les nouvelles archives comprennent les paramètres du site. Les anciennes ne contiennent
-     pas ce fichier ; renseigner les paramètres indispensables. La HA reste à réappairer.
+     pas ce fichier ; renseigner les paramètres indispensables. L’assistant prévoit l’échange de codes publics des deux nouveaux nœuds, puis la jonction depuis le nœud 1.
    - ACM : archive autonome Raft, clé de secours OpenBao/vTPM ou parts Shamir si nécessaire.
-     Les archives de cluster (coffre PostgreSQL) sont refusées par ce parcours.
+     Une archive de cluster (coffre PostgreSQL) est restaurée une fois sur le primaire ; le même fichier est utilisé sur le secondaire pour valider l’identité du cluster et reconstruire la réplication.
 
 Le montage final est en lecture-écriture : le produit peut ensuite créer des sauvegardes et
 appliquer sa rétention. Conserver une copie indépendante et la clé d'origine hors VM ; le fait de
@@ -246,15 +246,12 @@ conserver le disque ne garantit pas la possibilité de déchiffrer ses archives.
 ### Restaurer depuis un fichier (sans ancien disque)
 
 Après le choix du produit et de la release compatible, sélectionner **2. Restaurer une archive envoyée
-depuis un navigateur**. La VM doit disposer d’une IPv4 joignable ; préciser l’adresse IPv4 du poste
-administrateur. Le socle affiche une URL HTTPS sur le port temporaire 9443, une empreinte SHA-256 du
+depuis un navigateur**. La VM doit disposer d’une IPv4 joignable ; indiquer facultativement l’adresse IPv4 ou le sous-réseau CIDR du poste administrateur (Entrée : toute source IPv4 routable). Le socle affiche une URL HTTPS sur le port temporaire 9443, une empreinte SHA-256 du
 certificat autosigné à vérifier dans le navigateur, et un code unique à saisir sur cette page.
 Sélectionner le fichier chiffré `.rpbk` (ARP) ou `.acmbk` (ACM). Aucune clé privée de sauvegarde
-ne doit être saisie dans la page. Le transfert est limité à 30 minutes, au poste autorisé,
-à un seul fichier, à 512 Mio (ARP) ou 8 Gio (ACM) au maximum, et au tiers de l’espace libre après
+ne doit être saisie dans la page. Le transfert est limité à 30 minutes, à un seul fichier, à 512 Mio (ARP) ou 8 Gio (ACM) au maximum, et au tiers de l’espace libre après
 une réserve de 2 Gio ; de grosses archives ou leur décompression peuvent nécessiter davantage
-d’espace et de mémoire. Firewalld est ouvert uniquement pour cette source et ce port pendant la
-réception, puis la règle est retirée. Le certificat temporaire est supprimé.
+d’espace et de mémoire. Firewalld ouvre ce port uniquement vers l’IPv4 de réception, avec le filtre source facultatif ; la règle est retirée à la fin. Sans filtre, utiliser un réseau de confiance. Le certificat temporaire est supprimé.
 
 L’archive chiffrée est conservée dans un répertoire root 0700 sur le disque système, avec un fichier
 0600 et une empreinte SHA-256. Un nouveau disque de sauvegarde peut être choisi, seulement vide et

@@ -420,6 +420,20 @@ def receive_archive(stream, length, product, folder, deadline, limit):
     return {'upload': True, 'archive': name, 'archive_size': length, 'sha256': digest.hexdigest()}
 
 
+def upload_source(value):
+    """Optional IPv4 source restriction. A plain address is a /32."""
+    return ipaddress.IPv4Network(value.strip(), strict=False) if value.strip() else None
+
+
+def source_allowed(network, address):
+    return network is None or ipaddress.IPv4Address(address) in ipaddress.IPv4Network(network, strict=False)
+
+
+def upload_firewall_rule(network, bind):
+    source = f' source address="{network}"' if network is not None else ''
+    return f'rule family="ipv4"{source} destination address="{bind}/32" port port="{UPLOAD_PORT}" protocol="tcp" accept'
+
+
 def upload_handler(product, source, code, limit, deadline, result):
     extension = '.rpbk' if product == 'ARP' else '.acmbk'
     nonce = secrets.token_hex(16)
@@ -459,14 +473,14 @@ document.getElementById('f').onsubmit = function(e) {{
             self.wfile.write(body)
             self.close_connection = True
         def do_GET(self):
-            if self.client_address[0] != source:
+            if not source_allowed(source, self.client_address[0]):
                 self.reply(403, 'Accès interdit.')
             elif self.path != '/':
                 self.reply(404, 'Page inconnue.')
             else:
                 self.reply(200, page, 'text/html')
         def do_POST(self):
-            if self.client_address[0] != source or not hmac.compare_digest(
+            if not source_allowed(source, self.client_address[0]) or not hmac.compare_digest(
                     self.headers.get('X-Recovery-Code', '').encode('utf-8'), code.encode('ascii')):
                 self.reply(403, 'Accès interdit.')
                 return
@@ -511,7 +525,14 @@ def upload_archive(product):
         iface = next((dev for dev, addr in addresses if addr == bind), None)
         if not iface:
             raise RuntimeError('IPv4 non disponible.')
-    source = str(ipaddress.IPv4Address(input('IPv4 du poste qui enverra l’archive : ').strip()))
+    while True:
+        try:
+            source = upload_source(input('IPv4 ou sous-réseau CIDR autorisé (Entrée = sans restriction) : '))
+            break
+        except ValueError:
+            print('Adresse IPv4 ou sous-réseau invalide.')
+    if source is None:
+        print('Réception depuis toute source routable vers cette IPv4 ; code HTTPS obligatoire. Utiliser un réseau de confiance.')
     bind = str(ipaddress.IPv4Address(bind))
     UPLOADS.parent.mkdir(mode=0o700, exist_ok=True)
     UPLOADS.mkdir(mode=0o700, exist_ok=True)
@@ -538,20 +559,20 @@ def upload_archive(product):
                 conn, addr = super().get_request()
                 try:
                     conn.settimeout(15)
-                    if addr[0] != source:
+                    if not source_allowed(source, addr[0]):
                         raise OSError('Source non autorisée')
                     return context.wrap_socket(conn, server_side=True), addr
                 except BaseException:
                     conn.close()
                     raise
-        # Firewall runtime only. The handler also rejects every other source IP.
+        # Firewall runtime only; the same optional CIDR is enforced in the handler.
         try:
             zone = capture(('firewall-cmd', '--get-zone-of-interface', iface)).strip()
         except RuntimeError:
             zone = ''
         if zone in ('', 'no zone'):
             zone = capture(('firewall-cmd', '--get-default-zone')).strip()
-        rule = f'rule family="ipv4" source address="{source}/32" destination address="{bind}/32" port port="{UPLOAD_PORT}" protocol="tcp" accept'
+        rule = upload_firewall_rule(source, bind)
         fw = ('firewall-cmd', f'--zone={zone}')
         existing = subprocess.run((*fw, f'--query-rich-rule={rule}'), env=ENV, capture_output=True).returncode
         if existing != 1:
@@ -560,7 +581,7 @@ def upload_archive(product):
             server.timeout = 1
             capture((*fw, f'--add-rich-rule={rule}', f'--timeout={UPLOAD_SECONDS}'))
             try:
-                print(f'\nDepuis {source}, ouvrir https://{bind}:{UPLOAD_PORT}/')
+                print(f'\nOuvrir https://{bind}:{UPLOAD_PORT}/ (source autorisée : {source or "toute IPv4 routable"})')
                 print(f'Certificat temporaire autosigné : vérifier son empreinte dans le navigateur : {fingerprint}')
                 print(f'Code de réception unique : {code}\nDélai : 30 minutes. Ctrl+C pour annuler.', flush=True)
                 while not result and time.monotonic() < deadline:

@@ -3,7 +3,7 @@
 ## 0.6.0
 
 - **Restauration par import HTTPS au premier démarrage** : réception temporaire de l’archive chiffrée
-  depuis un poste autorisé, code de réception unique, contrôle de taille et empreinte SHA-256, puis
+  avec filtre source IPv4/CIDR facultatif, code de réception unique, contrôle de taille et empreinte SHA-256, puis
   authentification native sur la console. Disque de sauvegarde neuf facultatif. Aucun serveur
   de réception permanent, aucune clé de déchiffrement envoyée au navigateur.
 

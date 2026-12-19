@@ -550,6 +550,27 @@ class Upload(unittest.TestCase):
             upload.assert_called_once_with('ARP')
             old.assert_not_called()
 
+    def test_optional_source_cidr_and_firewall(self):
+        choice=self.choice
+        self.assertIsNone(choice.upload_source(''))
+        self.assertTrue(choice.source_allowed(None,'203.0.113.8'))
+        host=choice.upload_source('192.0.2.31')
+        self.assertEqual(str(host),'192.0.2.31/32')
+        self.assertTrue(choice.source_allowed(host,'192.0.2.31'))
+        self.assertFalse(choice.source_allowed(host,'192.0.2.32'))
+        net=choice.upload_source('192.0.2.31/24')
+        self.assertEqual(str(net),'192.0.2.0/24')
+        self.assertTrue(choice.source_allowed(net,'192.0.2.99'))
+        self.assertFalse(choice.source_allowed(net,'192.0.3.1'))
+        self.assertIn('source address="192.0.2.0/24"',choice.upload_firewall_rule(net,'10.0.0.5'))
+        rule=choice.upload_firewall_rule(None,'10.0.0.5')
+        self.assertNotIn('source address=',rule)
+        self.assertIn('destination address="10.0.0.5/32"',rule)
+        self.assertIn('port="9443"',rule)
+        for value in ('::1','192.0.2.1/33','invalid'):
+            with self.assertRaises(ValueError):
+                choice.upload_source(value)
+
     def test_https_upload_code_and_product(self):
         import http.client
         from http.server import HTTPServer
@@ -565,7 +586,7 @@ class Upload(unittest.TestCase):
                             '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1',
                             '-keyout',str(key),'-out',str(cert)], check=True,capture_output=True)
             data = {}
-            handler = self.choice.upload_handler('ARP','127.0.0.1','secret-code',1024,time.monotonic()+15,data)
+            handler = self.choice.upload_handler('ARP',None,'secret-code',1024,time.monotonic()+15,data)
             try:
                 server = HTTPServer(('127.0.0.1',0),handler)
             except OSError as exc:
