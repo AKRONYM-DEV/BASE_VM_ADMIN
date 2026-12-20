@@ -1050,11 +1050,14 @@ def prepare_kit(name, url, tag, key):
 # directly from a verified BASE_VM_ADMIN checkout, without any extra Python packages.
 DEPLOY_PORT = 9443
 DEPLOY_SECONDS = 1800
+# Même alphabet et limite globale que les assistants ARP et ACM.
+CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+MAX_FAILURES = 20
 WEB_HELPER = Path('/usr/local/libexec/akronym-deployment.py')
 
 
-def web_form(code, content, action='continue'):
-    return (f'<form method="post" action="/"><input type="hidden" name="code" value="{escape(code, quote=True)}">'
+def web_form(csrf, content, action='continue'):
+    return (f'<form method="post" action="/"><input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
             f'<input type="hidden" name="action" value="{escape(action, quote=True)}">{content}</form>')
 
 
@@ -1071,10 +1074,35 @@ def web_page(title, content):
             f'<h1>{escape(title)}</h1>{content}</main></html>')
 
 
+def deployment_code():
+    return ''.join(secrets.choice(CODE_ALPHABET) for _ in range(8))
+
+
+def display_code(code):
+    return f'{code[:4]}-{code[4:]}'
+
+
 def setup_handler(title, source, code, deadline, callback, result):
-    login = ('<p>Saisir le code unique indiqué sur la console de la VM.</p><form method="post" action="/">'
-             '<label>Code de déploiement <input name="code" type="password" required autocomplete="off"></label>'
-             '<button>Accéder à l’assistant</button></form>')
+    # HTTPServer is single-threaded. A short console code is exchanged once for a
+    # high-entropy session; it is never included in the following HTML forms.
+    session = None
+    failures = 0
+
+    def csrf_token():
+        return hmac.new(session.encode('ascii'), b'csrf', 'sha256').hexdigest() if session else ''
+
+    def login_page(message=''):
+        if failures >= MAX_FAILURES:
+            return '<p>Trop de codes incorrects. Relancer l’assistant depuis la console de la VM.</p>'
+        if session is not None:
+            return '<p>Une session de déploiement est déjà ouverte. Reprendre dans le navigateur initial ou relancer l’assistant depuis la console.</p>'
+        return (('<p>' + escape(message) + '</p>' if message else '') +
+                '<p>Saisir le code affiché sur la console de la VM (XXXX-XXXX).</p>'
+                '<form method="post" action="/code"><label>Code d’accès '
+                '<input name="code" type="text" placeholder="XXXX-XXXX" maxlength="9" required '
+                'autocomplete="off" autocapitalize="characters" spellcheck="false" autofocus></label>'
+                '<button>Accéder à l’assistant</button></form>')
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -1086,21 +1114,38 @@ def setup_handler(title, source, code, deadline, callback, result):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('X-Frame-Options', 'DENY')
             self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header('Connection', 'close')
             self.end_headers()
             self.wfile.write(body)
             self.close_connection = True
         def valid(self):
-            return self.path == '/' and not result and time.monotonic() < deadline and source_allowed(source, self.client_address[0])
+            return not result and time.monotonic() < deadline and source_allowed(source, self.client_address[0])
+        def authenticated(self):
+            match = re.search(r'(?:^|;\s*)akronym_assistant=([A-Za-z0-9_-]+)(?:;|$)', self.headers.get('Cookie', ''))
+            return bool(session and match and hmac.compare_digest(session, match.group(1)))
+        def render(self, form):
+            csrf = csrf_token()
+            try:
+                content, chosen = callback(form, csrf)
+            except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+                self.reply(400, '<p>Opération impossible. Vérifier les paramètres et réessayer.</p>' + web_form(csrf, '<button>Retour</button>', 'start'))
+                return
+            if chosen:
+                result.update(chosen)
+            self.reply(200, content)
         def do_GET(self):
-            if not self.valid():
+            if self.path != '/' or not self.valid():
                 self.reply(403, 'Accès interdit.')
+            elif self.authenticated():
+                self.render({})
             else:
-                self.reply(200, login)
+                self.reply(200, login_page())
         def do_POST(self):
+            nonlocal session, failures
             lengths = self.headers.get_all('Content-Length') or []
-            if (not self.valid() or self.headers.get('Transfer-Encoding') or len(lengths) != 1 or
+            if (self.path not in ('/', '/code') or not self.valid() or self.headers.get('Transfer-Encoding') or len(lengths) != 1 or
                     not re.fullmatch(r'[0-9]{1,5}', lengths[0]) or int(lengths[0]) > 16384 or
                     self.headers.get_content_type() != 'application/x-www-form-urlencoded'):
                 self.reply(400, 'Requête incorrecte.')
@@ -1114,17 +1159,33 @@ def setup_handler(title, source, code, deadline, callback, result):
             except (UnicodeError, ValueError, OSError):
                 self.reply(400, 'Requête incorrecte.')
                 return
-            if not hmac.compare_digest(form.pop('code', '').encode('utf-8'), code.encode('ascii')):
-                self.reply(403, login)
+            # Recheck the deadline after reading the request body.
+            if not self.valid():
+                self.reply(403, 'Accès interdit.')
                 return
-            try:
-                content, chosen = callback(form, code)
-            except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
-                self.reply(400, '<p>Opération impossible. Vérifier les paramètres et réessayer.</p>' + web_form(code, '<button>Retour</button>', 'start'))
+            if self.path == '/code':
+                if session is not None or failures >= MAX_FAILURES:
+                    self.reply(403, login_page())
+                    return
+                entered = re.sub(r'[^A-Z0-9]', '', form.get('code', '').upper())
+                if not hmac.compare_digest(entered, code):
+                    failures += 1
+                    self.reply(403, login_page('Code incorrect.'))
+                    return
+                session = secrets.token_urlsafe(32)
+                self.send_response(303)
+                self.send_header('Location', '/')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Set-Cookie', f'akronym_assistant={session}; Path=/; Secure; HttpOnly; SameSite=Strict')
+                self.send_header('Content-Length', '0')
+                self.send_header('Connection', 'close')
+                self.end_headers()
+                self.close_connection = True
                 return
-            if chosen:
-                result.update(chosen)
-            self.reply(200, content)
+            if not self.authenticated() or not hmac.compare_digest(form.pop('csrf', '').encode('utf-8'), csrf_token().encode('ascii')):
+                self.reply(403, '<p>Session ou formulaire invalide. Revenir à la page d’accès.</p><a href="/">Reprendre</a>')
+                return
+            self.render(form)
     return Handler
 
 
@@ -1153,7 +1214,7 @@ def serve_setup(title, callback):
             break
         except ValueError:
             print('Adresse IPv4 ou sous-réseau invalide.')
-    code = secrets.token_hex(16)
+    code = deployment_code()
     deadline = time.monotonic() + DEPLOY_SECONDS
     result = {}
     with tempfile.TemporaryDirectory(prefix='akronym-deploy-', dir='/run') as work:
@@ -1191,7 +1252,7 @@ def serve_setup(title, callback):
             try:
                 print(f'\nAssistant : https://{bind}:{DEPLOY_PORT}/ (source : {source or "toute IPv4 routable"})')
                 print(f'Certificat temporaire : vérifier son empreinte SHA-256 : {fingerprint}')
-                print(f'Code de déploiement : {code}\nDélai : 30 minutes. Ctrl+C pour annuler.', flush=True)
+                print(f'Code d’accès : {display_code(code)}\nDélai : 30 minutes. Ctrl+C pour annuler.', flush=True)
                 while not result and time.monotonic() < deadline:
                     server.handle_request()
             finally:
@@ -1205,9 +1266,9 @@ def catalogue_page(online, direct, hint=None):
     """Action callback: all decisions are authenticated and validated server-side."""
     names = [name for name in PRODUCTS if online or (not direct and bundled(name))]
     tags = {}  # only tags returned by this wizard's authenticated repository check
-    def callback(form, code):
+    def callback(form, csrf):
         action = form.get('action', 'start')
-        back = web_form(code, '<button>Retour au catalogue</button>', 'start')
+        back = web_form(csrf, '<button>Retour au catalogue</button>', 'start')
         if action == 'start':
             options = ''.join(f'<label><input type="radio" name="product" value="{name}" required'
                               + (' checked' if hint == name else '') + f'> {escape(PRODUCTS[name]["title"])}'
@@ -1215,7 +1276,7 @@ def catalogue_page(online, direct, hint=None):
                               + '</label>' for name in names)
             if not options:
                 return '<p>Aucun produit installable. Vérifier Internet ou les signataires.</p>', None
-            return ('<p>Un seul produit par VM. Choisir celui à installer.</p>' + web_form(code, options + '<button>Continuer</button>', 'product')), None
+            return ('<p>Un seul produit par VM. Choisir celui à installer.</p>' + web_form(csrf, options + '<button>Continuer</button>', 'product')), None
         name = form.get('product', '')
         if name not in names:
             raise ValueError('Produit indisponible.')
@@ -1231,12 +1292,12 @@ def catalogue_page(online, direct, hint=None):
         if action == 'product':
             options = ''
             if online:
-                options += web_form(code, field + '<label>Canal <select name="channel"><option value="stable">Stable</option><option value="beta">Bêta</option></select></label><button>Configurer GitHub</button>', 'key')
+                options += web_form(csrf, field + '<label>Canal <select name="channel"><option value="stable">Stable</option><option value="beta">Bêta</option></select></label><button>Configurer GitHub</button>', 'key')
             if not direct and bundled(name):
-                options += web_form(code, field + '<button>Utiliser le kit embarqué</button>', 'offline')
+                options += web_form(csrf, field + '<button>Utiliser le kit embarqué</button>', 'offline')
             return f'<h2>{escape(product["title"])}</h2>' + options + back, None
         if action == 'offline' and not direct and bundled(name):
-            return '<p>Confirmer l’installation du kit embarqué (aucune mise à jour GitHub).</p>' + web_form(code, field + '<button>Confirmer</button>', 'confirm-offline') + back, None
+            return '<p>Confirmer l’installation du kit embarqué (aucune mise à jour GitHub).</p>' + web_form(csrf, field + '<button>Confirmer</button>', 'confirm-offline') + back, None
         if action == 'confirm-offline' and not direct and bundled(name):
             return f'<p>{name} sélectionné. Poursuivre les étapes de stockage et de configuration sur la console locale.</p>', {'product': name}
         if not online or action not in ('key', 'test', 'confirm-online'):
@@ -1257,7 +1318,7 @@ def catalogue_page(online, direct, hint=None):
             if channel not in ('stable', 'beta'):
                 raise ValueError('Canal invalide.')
             key_page = (f'<p>Ajouter cette clé publique dans <a href="https://github.com/AKRONYM-DEV/{repository}/settings/keys" target="_blank" rel="noopener noreferrer">GitHub → Settings → Deploy keys</a>, en lecture seule.</p>'
-                        f'<pre>{escape(public)}</pre>' + web_form(code, field + f'<input type="hidden" name="channel" value="{channel}"><button>Tester l’accès au dépôt</button>', 'test') + back)
+                        f'<pre>{escape(public)}</pre>' + web_form(csrf, field + f'<input type="hidden" name="channel" value="{channel}"><button>Tester l’accès au dépôt</button>', 'test') + back)
             if action == 'key':
                 return key_page, None
             try:
@@ -1267,7 +1328,7 @@ def catalogue_page(online, direct, hint=None):
             except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
                 return '<p>Accès impossible ou aucune release compatible. Vérifier la clé et le canal.</p>' + key_page, None
             tags[name] = tag
-            return f'<p>Version proposée : <strong>{escape(tag)}</strong>. La signature sera vérifiée avant tout lancement de code.</p>' + web_form(code, field + '<button>Télécharger et confirmer</button>', 'confirm-online') + back, None
+            return f'<p>Version proposée : <strong>{escape(tag)}</strong>. La signature sera vérifiée avant tout lancement de code.</p>' + web_form(csrf, field + '<button>Télécharger et confirmer</button>', 'confirm-online') + back, None
         raise ValueError('Étape invalide.')
     return callback
 
