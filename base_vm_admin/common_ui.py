@@ -7,10 +7,11 @@ construits par le produit. Aucune ressource externe.
 """
 from html import escape
 from pathlib import Path
-from dataclasses import dataclass
+from . import admin_catalog
+from .admin_catalog import AdminItem
 
 ASSETS = Path(__file__).parent / "ui_assets"
-ASSET_TYPES = {"style.css": "text/css", "common.css": "text/css", "akronym.svg": "image/svg+xml"}
+ASSET_TYPES = {"style.css": "text/css", "common.css": "text/css", "akronym.svg": "image/svg+xml", "admin-upload.js": "application/javascript"}
 
 def asset(name):
     if name not in ASSET_TYPES:
@@ -20,35 +21,9 @@ def asset(name):
 def h(value):
     return escape(str(value if value is not None else "—"), quote=True)
 
-@dataclass(frozen=True)
-class AdminItem:
-    key: str
-    label: str
-    description: str
+ADMIN_ITEMS = admin_catalog.COMMON_ITEMS
 
-# Ordre et libellés de la grille Administration d'ARP ; uniquement les modules
-# transverses. Les entrées spécifiques au produit ne font pas partie de cette liste.
-ADMIN_ITEMS = (
-    AdminItem("https", "Certificat HTTPS de l'interface", "Certificat présenté par l'interface web."),
-    AdminItem("network", "Réseau", "Adresses, masque, passerelle, DNS et NTP."),
-    AdminItem("access", "Accès HTTPS", "Réseaux autorisés vers l'interface."),
-    AdminItem("sso_logs", "Journal SSO", "Connexions, rôles et erreurs OIDC."),
-    AdminItem("sso", "Connexion SSO", "Keycloak, Entra ID, Duo SSO ; MFA chez le fournisseur."),
-    AdminItem("acm", "Certificats depuis ACM", "Récupération et renouvellement automatique des certificats."),
-    AdminItem("alerts", "Alertes", "E-mail, Teams, traps SNMP et capteur PRTG."),
-    AdminItem("backups", "Sauvegardes et restauration", "Archives chiffrées, téléchargement, restauration."),
-    AdminItem("history", "Historique de configuration & audit", "Historique et journal des actions."),
-    AdminItem("security", "Sécurité", "Protection des secrets, authentification et signature des versions."),
-    AdminItem("ssh", "SSH", "Inventaire et gestion des accès SSH."),
-    AdminItem("cortex", "Installation Cortex", "Installation de l'agent Cortex XDR."),
-    AdminItem("dns", "Outil DNS", "Résolution DNS depuis la VM."),
-    AdminItem("verify", "Contrôle de l'installation", "Contrôle des services et de la configuration système."),
-    AdminItem("support", "Support et diagnostic", "Archive de diagnostic, debug et capture PCAP."),
-    AdminItem("updates", "Version et mises à jour", "Versions du produit et paquets Rocky Linux."),
-    AdminItem("users", "Comptes locaux", "Comptes d'administration et authentification."),
-)
-
-def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavailable=True, hidden=(), annotations=None):
+def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavailable=True, hidden=(), annotations=None, items=None):
     """Routes et états sont propres au produit ; aucun lien vers une fonction absente.
 
     routes : mapping de la clé vers une route locale active.
@@ -59,7 +34,7 @@ def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavai
     states, descriptions = states or {}, descriptions or {}
     annotations = annotations or {}
     result = []
-    for item in (*ADMIN_ITEMS, *extra):
+    for item in (*(ADMIN_ITEMS if items is None else items), *extra):
         if item.key in hidden:
             continue
         url = routes.get(item.key)
@@ -84,6 +59,25 @@ def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavai
         else:
             result.append(f'<div class="tile card unavailable" aria-disabled="true">{content}</div>')
     return '<div class="tiles admin-grid">' + "".join(result) + '</div>'
+
+
+def product_admin_tiles(product, *, role="admin", cluster=False, states=None, route_states=None,
+                        descriptions=None, annotations=None, include_missing=False, passive=False):
+    """Affichage du catalogue canonique, sans liste de tuiles dans les produits.
+
+    Les états dynamiques et les fragments HA sont fournis par les adaptateurs.
+    Les menus inutiles ou non raccordés sont masqués par défaut.
+    """
+    profile=admin_catalog.entries(product,role=role,cluster=cluster,include_missing=include_missing)
+    routes={entry.item.key:entry.route for entry in profile if entry.route}
+    state={entry.item.key:("info",entry.partial) for entry in profile if entry.partial}
+    if passive:
+        state.update(admin_catalog.passive_states(product,cluster=cluster))
+    if route_states:
+        state.update({key:route_states[path] for key,path in routes.items() if route_states.get(path)})
+    state.update(states or {})
+    return admin_tiles(routes,states=state,descriptions=descriptions,annotations=annotations,
+                       items=tuple(entry.item for entry in profile),show_unavailable=include_missing)
 
 def navigation(sections, active=None, *, label="Navigation"):
     items = []
