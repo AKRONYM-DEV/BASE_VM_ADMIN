@@ -1,7 +1,7 @@
 # Appliance AKRONYM (ACM ou ARP) - Rocky Linux 10.3 - kickstart de l'OVA commune.
 # Utilise par appliance/construire-ova.sh, qui remplace les valeurs @...@ (dont les depots ARP et ACM, en git
 # bundle base64). Les deux produits et leurs kits hors ligne sont dans l'image ; le produit est choisi au premier
-# demarrage (propriete OVF vm.role ou console), l'autre kit est alors supprime. Un seul produit par VM.
+# demarrage (confirmation dans le navigateur), l'autre kit est alors supprime. Un seul produit par VM.
 # Aucun mot de passe ici : root est verrouille ; le compte d'administration du produit choisi (arpadmin ou
 # acmadmin) est cree au premier demarrage et recoit son mot de passe dans l'assistant du produit.
 text

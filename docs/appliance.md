@@ -81,47 +81,35 @@ compatibilité de Rocky Linux, du matériel virtuel et des signataires embarqué
 
 ## 2. Déployer
 
-Dans vCenter : **Déployer un modèle OVF**. Étape **Personnaliser le modèle** :
-
-| Groupe | À renseigner |
-|---|---|
-| Produit | **Produit à installer** : `ARP` ou `ACM` (ou « à choisir à la console » pour les futurs produits) |
-| Catalogue | Automatique (si signataires configurés) ou Hors ligne |
-| Réseau | nom d'hôte, IPv4/CIDR, passerelle, DNS, domaine de recherche et NTP (facultatifs) — communs aux deux produits |
-| ARP — Haute disponibilité, ARP | seulement si Produit = ARP (comme l'OVA ARP : numéro de nœud, pair, VIP, client…) |
-| ACM | seulement si Produit = ACM (client, nom DNS, réseaux HTTPS, déverrouillage du coffre) |
-
-Ajouter le **vTPM** avant le premier démarrage (recommandé pour ARP, requis pour ACM en déverrouillage
-automatique). Sans vCenter (ESXi seul), les propriétés ne sont pas proposées : la console demande le produit,
-puis l'assistant du produit demande le reste.
+Dans vCenter : **Déployer un modèle OVF**. Étape **Personnaliser le modèle** : réseau commun
+(nom d’hôte, IPv4/CIDR, passerelle, DNS, domaine de recherche et NTP) et mode catalogue (Automatique / Hors ligne).
+Les nouvelles OVA n’ont plus de propriété Produit ni de propriétés spécifiques ARP/ACM. Le vTPM demeure
+recommandé pour ARP et requis pour ACM en déverrouillage automatique. ESXi seul : réseau saisi en console si nécessaire.
 
 ## 3. Premier démarrage
 
-1. **Réseau et catalogue** : si activé, réseau DHCP ou IPv4/CIDR, passerelle, DNS OVF ; saisie statique à la
-   console si nécessaire. HTTPS vers `github.com:443` pour identifier et récupérer le dernier tag stable du
-   socle, puis vérification de sa signature et exécution de son sélecteur seulement s'il est plus récent.
-   Pas de `git pull main` exécuté en root. Si le réseau ou la mise à jour échoue, catalogue embarqué.
-2. **Choix du produit** (console) : lu dans la propriété, sinon demandé. Les produits à venir peuvent être
-   sélectionnés dans le menu actualisé même si leur nom n'apparaît pas dans l'ancien descripteur vCenter.
-   Pour ARP/ACM, choisir le kit embarqué ou télécharger une release. Pour un futur produit sans kit embarqué,
-   accès en ligne obligatoire.
-3. **Clé GitHub par VM** : le sélecteur génère une clé Ed25519 privée sous `/root/.ssh/arp_deploy` ou
-   `/root/.ssh/acm_deploy` selon le produit, avant le clonage. Il affiche uniquement la clé publique.
-   Dans le dépôt privé correspondant, **Settings > Deploy keys > Add deploy key** ; coller la clé publique,
-   laisser **Allow write access** décoché, puis valider. Sur la console, Entrée permet de retester l'accès
-   via SSH à `github.com:22`. Les clés de déploiement ne sont ni partagées entre VM ni intégrées à l'OVA.
-   ARP et ACM réutilisent cette même clé pour leurs mises à jour ultérieures. Prévoir aussi l'accès aux
-   dépôts Rocky, PyPI (et GitHub/OpenBao pour ACM) pour construire le kit.
-4. **Préparation du kit** : choisir le canal stable ou bêta, confirmer la version. Vérification du tag signé
-   avant extraction du code ; préparation des RPM, wheels et assistant. En cas d'échec, la console permet de
-   réessayer ou de choisir le kit embarqué s'il existe. Aucune suppression des autres produits ni préparation
-   du disque de sauvegarde avant que le kit choisi soit prêt.
-5. Préparation : choisir un disque de sauvegarde neuf ou récupérer un ancien disque sans le formater
-   (voir [réinstallation](#réinstallation-et-disque-de-sauvegarde-existant)). Volume de sauvegarde du produit (`rpadmin/sauvegardes` sur `/var/backups/rpadmin`,
-   ou `vg_sauvegarde/sauvegardes` sur `/var/backups/akronym-cm`), compte d'administration, suppression des
-   autres kits, assistants et clés privées éventuellement générées lors de précédentes tentatives.
-6. **Assistant du produit**, identique à son OVA : réseau définitif, puis adresse et code de l'assistant web.
-   Suite : guide `docs/appliance-ova.md` du produit (ARP : nœud 1, nœud 2, échange des clés, haute disponibilité).
+1. **Réseau et catalogue** : DHCP ou IPv4 statique OVF/console. En mode automatique, recherche du dernier tag
+   stable de BASE_VM_ADMIN sur GitHub public, vérification de sa signature et exécution de son sélecteur.
+   Pas de `git pull main` en root. Une OVA 0.6.0 créée avec les mêmes signataires charge le nouveau catalogue
+   dès la publication de la release signée `v0.7.0`, sans reconstruction. Sans réseau Internet, secours embarqué ;
+   si l’OVA est ancienne et ne peut pas récupérer la 0.7.0, l’ancien sélecteur console reste disponible.
+2. **Choix du produit dans le navigateur** : ouvrir l’adresse `https://IP_VM:9443/` affichée en console, vérifier
+   l’empreinte du certificat temporaire, saisir le code de déploiement. Filtre IPv4/CIDR administrateur facultatif ;
+   expiration à 30 minutes. Choisir ARP, ACM, AkroSOC ou un futur produit du catalogue signé. Un ancien `vm.role`
+   ou `--produit` ne fait que présélectionner : confirmation web obligatoire.
+3. **Clé GitHub par VM** : choisir GitHub et le canal, copier la clé publique affichée et la déclarer dans
+   **Settings > Deploy keys > Add deploy key**, sans Allow write access. Tester l’accès dans le navigateur.
+   La clé privée reste dans `/root/.ssh/` (`arp_deploy`, `acm_deploy`, `akrosoc_deploy`).
+4. **Préparation du kit** : confirmer la version proposée. La signature et VERSION sont vérifiées avant
+   exécution du kit ; en cas d’échec, nouveau code et retour à l’assistant. Aucun formatage ni nettoyage
+   avant que le kit soit prêt. ARP/ACM peuvent aussi utiliser leur kit embarqué, sur confirmation.
+5. **ARP/ACM** : poursuivre sur console locale pour la préparation ou restauration du disque, puis dans
+   l’assistant du produit (voir son `docs/appliance-ova.md`). Les protections existantes sont conservées.
+   **AkroSOC** : aucun disque supplémentaire modifié ; attendre le second code HTTPS affiché sur la console,
+   puis saisir le FQDN, les deux mots de passe et les IPv4/CIDR d’administration et des collecteurs ARP.
+   AkroSOC nécessite une release signée 0.2.0+ et l’accès aux dépôts Rocky/PyPI ; il sera accessible sur 8443.
+   La restauration complète et les mises à jour intégrées d’AkroSOC restent à développer.
+
 
 La clé de déploiement n'expire pas automatiquement et donne accès en lecture au code du dépôt. Supprimer sa
 déclaration GitHub à la décommission de la VM ou en cas de compromission. En cluster, une clé par nœud.
@@ -197,7 +185,7 @@ correspondant et confirmer le téléchargement. La signature de la release du pr
   profils NetworkManager Ethernet), le nom d'hôte et les mots de passe. Ne pas les lancer dans un
   pseudo-terminal SSH : une connexion peut être coupée. Si l'installateur a été lancé sur une console
   locale Linux, il y ouvre directement l'assistant ; depuis SSH, il bascule l'assistant sur tty1.
-- L'assistant web reste celui du produit (adresse et code d'accès affichés sur la console).
+- Après le catalogue web commun, l’assistant final reste celui du produit (adresse et code affichés en console).
 - Si le choix est interrompu avant la préparation, relancer le script (la même clé SSH sera conservée).
   Après le choix définitif, reprendre depuis la console avec
   `sudo /usr/local/sbin/arp-premier-demarrage` ou `sudo /usr/local/sbin/acm-premier-demarrage`.
@@ -275,4 +263,4 @@ de sauvegarde, son service, le chemin de son assistant (`assistant`) et ses fich
 `appliance/kit.sh DOSSIER_HORS_LIGNE installer` qui prépare les dépendances et installe son assistant non
 activé, comme ARP/ACM. Il doit utiliser la même clé de déploiement pour ses propres mises à jour et vérifier
 les dépendances téléchargées. Publier des tags signés compatibles du produit et une nouvelle release stable
-signée du socle. Le nouveau produit apparaît alors à la console des OVA compatibles non encore initialisées.
+signée du socle. Le nouveau produit apparaît alors dans le navigateur des OVA compatibles non encore initialisées.

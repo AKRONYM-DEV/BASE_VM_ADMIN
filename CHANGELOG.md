@@ -1,5 +1,16 @@
 # Journal des versions
 
+## 0.7.0
+
+- Choix du produit exclusivement dans l’assistant HTTPS commun (`9443`) après configuration réseau et
+  actualisation du catalogue signé public ; code aléatoire sur la console, accès IPv4/CIDR facultatif.
+- Clé de déploiement, sélection stable/bêta et confirmation du tag dans le navigateur. Les anciennes
+  OVA signées 0.6.0 chargent ce sélecteur sans reconstruction. Les propriétés OVF spécifiques sont retirées
+  des nouvelles OVA ; les anciens `vm.role` ne sont que des présélections.
+- Ajout d’AkroSOC (release privée signée 0.2.0+, installation en ligne) et helper HTTPS partagé avec son
+  assistant. Aucun disque de sauvegarde supplémentaire formaté pour AkroSOC à ce stade.
+- Parcours de sauvegarde/restauration ARP et ACM conservés sur console, après choix web.
+
 ## 0.6.0
 
 - **Restauration par import HTTPS au premier démarrage** : réception temporaire de l’archive chiffrée

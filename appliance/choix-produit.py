@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Appliance AKRONYM : choix du produit au premier démarrage (console tty1, root).
 
-Produit lu dans la propriété OVF « vm.role » (vCenter) ; sinon demandé sur la console (ESXi seul). Ensuite :
+Après configuration réseau, catalogue signé puis sélection explicite dans un assistant HTTPS temporaire :
   - si des signataires sont embarqués, catalogue public puis version du produit privé, vérifiés ;
   - disque de sauvegarde existant remonté sans formatage, ou disque vide préparé sur confirmation (LVM/XFS) ;
   - compte d'administration du produit (arpadmin ou acmadmin, sudo), verrouillé : l'assistant du produit lui
@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from html import escape
+from urllib.parse import parse_qs
 import secrets
 import ssl
 import time
@@ -61,6 +63,15 @@ PRODUCTS = {
             'mount': '/var/backups/akronym-cm',
             'files': ('/usr/local/sbin/acm-premier-demarrage', '/usr/sbin/acm-installer',
                       '/etc/systemd/system/acm-premier-demarrage.service', '/etc/akronym-cm-kit.version')},
+    'AKROSOC': {'title': 'AkroSOC - Centre de supervision de sécurité',
+                'repository': 'AKROSOC', 'checkout': 'AKROSOC', 'key': '/root/.ssh/akrosoc_deploy',
+                'assistant': '/usr/local/sbin/akrosoc-premier-demarrage',
+                'kit': '/opt/akrosoc-kit', 'service': 'akrosoc-premier-demarrage.service',
+                'account': 'akrosocadmin', 'gecos': 'Administrateur AkroSOC',
+                'storage': False, 'minimum_tag': 'v0.2.0', 'vg': 'akrosoc', 'lv': 'sauvegardes',
+                'mount': '/var/backups/akrosoc',
+                'files': ('/usr/local/sbin/akrosoc-premier-demarrage',
+                          '/etc/systemd/system/akrosoc-premier-demarrage.service', '/etc/akrosoc-kit.version')},
 }
 
 
@@ -595,6 +606,9 @@ def upload_archive(product):
 
 
 def choose_install_storage(product, direct):
+    if not PRODUCTS[product].get('storage', True):
+        print('Ce produit ne dispose pas encore de restauration intégrée : aucun disque supplémentaire ne sera modifié.')
+        return None
     print('\n  1. Disque de sauvegarde existant ou installation neuve')
     print('  2. Restaurer une archive envoyée depuis un navigateur')
     choice = input('Mode de préparation [1] : ').strip()
@@ -715,6 +729,8 @@ def schedule_recovery(product, selected):
 def plan(product, disk, direct=False):
     """Commandes de préparation (argv), dans l'ordre ; sans le disque, pas de volume de sauvegarde."""
     p = PRODUCTS[product]
+    if disk and not p.get('storage', True):
+        raise ValueError('Disque de sauvegarde non pris en charge par ce produit.')
     lv = f"/dev/{p['vg']}/{p['lv']}"
     steps = []
     if disk:
@@ -914,10 +930,12 @@ def prepare_network(props):
     """DHCP ou paramètres OVF ; un échec ne bloque pas une installation embarquée."""
     try:
         configure_network(props)
+        if not any(row.get('addr_info') for row in json.loads(capture(('ip', '-j', '-4', 'addr', 'show', 'scope', 'global')))):
+            raise RuntimeError('Aucune interface IPv4 globale.')
         return True
     except (ValueError, RuntimeError, subprocess.SubprocessError, OSError) as exc:
         print(f'Réseau initial indisponible : {exc}')
-    if input('Configurer une IPv4 statique pour accéder à GitHub ? [o/N] : ').strip().upper() != 'O':
+    if input('Configurer une IPv4 statique pour accéder à l’assistant web ? [o/N] : ').strip().upper() != 'O':
         return False
     try:
         configure_network({'vm.ip': input('IPv4/CIDR : ').strip(),
@@ -1028,55 +1046,260 @@ def prepare_kit(name, url, tag, key):
         print(f'{name} {tag} : kit vérifié et préparé.', flush=True)
 
 
-def get_product_online(name):
-    """Garder la même clé de déploiement que le produit utilisera ensuite pour les mises à jour."""
-    p = PRODUCTS[name]
-    repository = p['repository']
-    if not re.fullmatch(r'[A-Za-z0-9_.-]+', repository):
-        raise RuntimeError('Nom de dépôt invalide.')
-    url = f'git@github.com:AKRONYM-DEV/{repository}.git'
-    key, public = deploy_key(name)
-    CONFIG.mkdir(mode=0o755, exist_ok=True)
-    KNOWN_HOSTS.write_text(GITHUB_HOST_KEY + '\n', encoding='ascii')
-    KNOWN_HOSTS.chmod(0o644)
-    print(f'\nAjouter la clé publique sur https://github.com/AKRONYM-DEV/{repository}/settings/keys')
-    print('Settings > Deploy keys > Add deploy key (ne pas cocher Allow write access).')
-    print(f'Titre conseillé : {name.lower()}-{Path("/etc/machine-id").read_text(encoding="ascii").strip()[:12]}')
-    print(f'\n{public}\n', flush=True)
-    channel = input('Canal : [S]table (défaut), [B]êta : ').strip().upper()
+# This server is deliberately self-contained: the 0.6.0 OVA can execute this file
+# directly from a verified BASE_VM_ADMIN checkout, without any extra Python packages.
+DEPLOY_PORT = 9443
+DEPLOY_SECONDS = 1800
+WEB_HELPER = Path('/usr/local/libexec/akronym-deployment.py')
+
+
+def web_form(code, content, action='continue'):
+    return (f'<form method="post" action="/"><input type="hidden" name="code" value="{escape(code, quote=True)}">'
+            f'<input type="hidden" name="action" value="{escape(action, quote=True)}">{content}</form>')
+
+
+def web_page(title, content):
+    return (f'<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" '
+            f'content="width=device-width, initial-scale=1"><title>{escape(title)}</title>'
+            '<style>body{font:16px system-ui;background:#eef2f6;color:#152435;margin:0}main{max-width:760px;'
+            'margin:6vh auto;background:white;padding:2rem;border-radius:12px;box-shadow:0 6px 24px #dce2e8}'
+            'h1{font-size:1.55rem}label{display:block;margin:1rem 0}input,select,button,textarea{font:inherit;'
+            'box-sizing:border-box;padding:.65rem;max-width:100%;border:1px solid #aeb9c4;border-radius:6px}'
+            'input:not([type=radio]):not([type=checkbox]){width:100%}button{background:#163b66;color:white;'
+            'cursor:pointer}pre,code{overflow-wrap:anywhere;white-space:pre-wrap;background:#f0f3f6;padding:.6rem}'
+            'small{color:#53657a}a{color:#163b66}</style><main><small>AKRONYM · Déploiement</small>'
+            f'<h1>{escape(title)}</h1>{content}</main></html>')
+
+
+def setup_handler(title, source, code, deadline, callback, result):
+    login = ('<p>Saisir le code unique indiqué sur la console de la VM.</p><form method="post" action="/">'
+             '<label>Code de déploiement <input name="code" type="password" required autocomplete="off"></label>'
+             '<button>Accéder à l’assistant</button></form>')
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+        def reply(self, status, content):
+            body = web_page(title, content).encode('utf-8')
+            self.send_response(status)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+        def valid(self):
+            return self.path == '/' and not result and time.monotonic() < deadline and source_allowed(source, self.client_address[0])
+        def do_GET(self):
+            if not self.valid():
+                self.reply(403, 'Accès interdit.')
+            else:
+                self.reply(200, login)
+        def do_POST(self):
+            lengths = self.headers.get_all('Content-Length') or []
+            if (not self.valid() or self.headers.get('Transfer-Encoding') or len(lengths) != 1 or
+                    not re.fullmatch(r'[0-9]{1,5}', lengths[0]) or int(lengths[0]) > 16384 or
+                    self.headers.get_content_type() != 'application/x-www-form-urlencoded'):
+                self.reply(400, 'Requête incorrecte.')
+                return
+            try:
+                raw = self.rfile.read(int(lengths[0]))
+                args = parse_qs(raw.decode('utf-8'), keep_blank_values=True, max_num_fields=20, strict_parsing=True)
+                if any(len(v) != 1 for v in args.values()):
+                    raise ValueError('Paramètres dupliqués.')
+                form = {k:v[0] for k,v in args.items()}
+            except (UnicodeError, ValueError, OSError):
+                self.reply(400, 'Requête incorrecte.')
+                return
+            if not hmac.compare_digest(form.pop('code', '').encode('utf-8'), code.encode('ascii')):
+                self.reply(403, login)
+                return
+            try:
+                content, chosen = callback(form, code)
+            except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+                self.reply(400, '<p>Opération impossible. Vérifier les paramètres et réessayer.</p>' + web_form(code, '<button>Retour</button>', 'start'))
+                return
+            if chosen:
+                result.update(chosen)
+            self.reply(200, content)
+    return Handler
+
+
+def web_address():
+    rows = json.loads(capture(('ip', '-j', '-4', 'addr', 'show', 'scope', 'global')))
+    addresses = [(row['ifname'], str(ipaddress.IPv4Address(a['local']))) for row in rows
+                 for a in row.get('addr_info', []) if a.get('family') == 'inet' and a.get('scope') == 'global']
+    if not addresses:
+        raise RuntimeError('Aucune IPv4 : configurer le réseau avant le déploiement web.')
+    if len(addresses) == 1:
+        return addresses[0]
+    print('IPv4 disponibles : ' + ', '.join(addr for _, addr in addresses))
+    bind = input('IPv4 de déploiement : ').strip()
+    for iface, addr in addresses:
+        if addr == bind:
+            return iface, addr
+    raise RuntimeError('IPv4 non disponible.')
+
+
+def serve_setup(title, callback):
+    """HTTPS temporaire, secret aléatoire hors URL, règle pare-feu runtime à expiration."""
+    iface, bind = web_address()
     while True:
-        action = input('Entrée pour tester l’accès au dépôt, H pour hors ligne / annuler : ').strip().upper()
-        if action == 'H':
-            return False
         try:
-            tag = latest_tag(url, key=key, beta=channel == 'B')
-            print(f'Version proposée : {tag}')
-            if input(f'Télécharger et préparer {name} {tag} ? [O/N] : ').strip().upper() != 'O':
-                return False
-            prepare_kit(name, url, tag, key)
-            return True
-        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
-            print(f'Accès ou installation de la release impossible : {exc}', flush=True)
+            source = upload_source(input('IPv4/CIDR administrateur autorisé (Entrée = sans restriction) : '))
+            break
+        except ValueError:
+            print('Adresse IPv4 ou sous-réseau invalide.')
+    code = secrets.token_hex(16)
+    deadline = time.monotonic() + DEPLOY_SECONDS
+    result = {}
+    with tempfile.TemporaryDirectory(prefix='akronym-deploy-', dir='/run') as work:
+        cert, key = str(Path(work)/'cert.pem'), str(Path(work)/'key.pem')
+        capture(('openssl', 'req', '-x509', '-newkey', 'rsa:3072', '-nodes', '-days', '1',
+                 '-subj', f'/CN={bind}', '-addext', f'subjectAltName=IP:{bind}', '-keyout', key, '-out', cert))
+        fingerprint = capture(('openssl', 'x509', '-in', cert, '-noout', '-fingerprint', '-sha256'))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(cert, key)
+        class Server(HTTPServer):
+            def get_request(self):
+                conn, addr = super().get_request()
+                try:
+                    conn.settimeout(10)
+                    if not source_allowed(source, addr[0]):
+                        raise OSError('Source non autorisée')
+                    return context.wrap_socket(conn, server_side=True), addr
+                except BaseException:
+                    conn.close()
+                    raise
+        try:
+            zone = capture(('firewall-cmd', '--get-zone-of-interface', iface)).strip()
+        except RuntimeError:
+            zone = ''
+        if zone in ('', 'no zone'):
+            zone = capture(('firewall-cmd', '--get-default-zone')).strip()
+        rule = upload_firewall_rule(source, bind)  # même port temporaire que l’import, jamais simultanément
+        fw = ('firewall-cmd', f'--zone={zone}')
+        if subprocess.run((*fw, f'--query-rich-rule={rule}'), env=ENV, capture_output=True).returncode != 1:
+            raise RuntimeError('Règle de déploiement déjà présente ou pare-feu indisponible.')
+        with Server((bind, DEPLOY_PORT), setup_handler(title, source, code, deadline, callback, result)) as server:
+            server.timeout = 1
+            capture((*fw, f'--add-rich-rule={rule}', f'--timeout={DEPLOY_SECONDS}'))
+            try:
+                print(f'\nAssistant : https://{bind}:{DEPLOY_PORT}/ (source : {source or "toute IPv4 routable"})')
+                print(f'Certificat temporaire : vérifier son empreinte SHA-256 : {fingerprint}')
+                print(f'Code de déploiement : {code}\nDélai : 30 minutes. Ctrl+C pour annuler.', flush=True)
+                while not result and time.monotonic() < deadline:
+                    server.handle_request()
+            finally:
+                subprocess.run((*fw, f'--remove-rich-rule={rule}'), env=ENV, capture_output=True, timeout=15)
+    if not result:
+        raise RuntimeError('Déploiement annulé ou expiré. Aucun produit choisi.')
+    return result
 
 
-def ask(online=False, direct=False):
-    names = [name for name in PRODUCTS if online or bundled(name)]
-    if not names:
-        raise RuntimeError('Aucun produit installable.')
-    print('\nAppliance AKRONYM : produit à installer sur cette VM (un seul par VM)\n')
-    for index, name in enumerate(names, 1):
-        p = PRODUCTS[name]
-        status = 'GitHub' if direct else ('kit embarqué ou GitHub' if online and bundled(name) else 'GitHub' if online else 'kit embarqué')
-        print(f'  {index}. {p["title"]} ({status})')
+def catalogue_page(online, direct, hint=None):
+    """Action callback: all decisions are authenticated and validated server-side."""
+    names = [name for name in PRODUCTS if online or (not direct and bundled(name))]
+    tags = {}  # only tags returned by this wizard's authenticated repository check
+    def callback(form, code):
+        action = form.get('action', 'start')
+        back = web_form(code, '<button>Retour au catalogue</button>', 'start')
+        if action == 'start':
+            options = ''.join(f'<label><input type="radio" name="product" value="{name}" required'
+                              + (' checked' if hint == name else '') + f'> {escape(PRODUCTS[name]["title"])}'
+                              + (' · kit embarqué disponible' if not direct and bundled(name) else ' · GitHub')
+                              + '</label>' for name in names)
+            if not options:
+                return '<p>Aucun produit installable. Vérifier Internet ou les signataires.</p>', None
+            return ('<p>Un seul produit par VM. Choisir celui à installer.</p>' + web_form(code, options + '<button>Continuer</button>', 'product')), None
+        name = form.get('product', '')
+        if name not in names:
+            raise ValueError('Produit indisponible.')
+        product = PRODUCTS[name]
+        field = f'<input type="hidden" name="product" value="{name}">'
+        if direct:
+            try:
+                pwd.getpwnam(product['account'])
+            except KeyError:
+                pass
+            else:
+                raise ValueError('Compte déjà présent.')
+        if action == 'product':
+            options = ''
+            if online:
+                options += web_form(code, field + '<label>Canal <select name="channel"><option value="stable">Stable</option><option value="beta">Bêta</option></select></label><button>Configurer GitHub</button>', 'key')
+            if not direct and bundled(name):
+                options += web_form(code, field + '<button>Utiliser le kit embarqué</button>', 'offline')
+            return f'<h2>{escape(product["title"])}</h2>' + options + back, None
+        if action == 'offline' and not direct and bundled(name):
+            return '<p>Confirmer l’installation du kit embarqué (aucune mise à jour GitHub).</p>' + web_form(code, field + '<button>Confirmer</button>', 'confirm-offline') + back, None
+        if action == 'confirm-offline' and not direct and bundled(name):
+            return f'<p>{name} sélectionné. Poursuivre les étapes de stockage et de configuration sur la console locale.</p>', {'product': name}
+        if not online or action not in ('key', 'test', 'confirm-online'):
+            raise ValueError('GitHub indisponible ou étape invalide.')
+        if action == 'confirm-online':
+            if name not in tags:
+                raise ValueError('Tester l’accès au dépôt avant confirmation.')
+            return f'<p>{name} {escape(tags[name])} sélectionné. Téléchargement et préparation sur la VM ; consulter la console locale. Aucun disque ne sera préparé avant vérification du kit.</p>', {'product': name, 'tag': tags[name]}
+        repository = product['repository']
+        url = f'git@github.com:AKRONYM-DEV/{repository}.git'
+        key, public = deploy_key(name)
+        CONFIG.mkdir(mode=0o755, exist_ok=True)
+        KNOWN_HOSTS.write_text(GITHUB_HOST_KEY + '\n', encoding='ascii')
+        KNOWN_HOSTS.chmod(0o644)
+        if action in ('key', 'test'):
+            channel = form.get('channel')
+            tags.pop(name, None)
+            if channel not in ('stable', 'beta'):
+                raise ValueError('Canal invalide.')
+            key_page = (f'<p>Ajouter cette clé publique dans <a href="https://github.com/AKRONYM-DEV/{repository}/settings/keys" target="_blank" rel="noopener noreferrer">GitHub → Settings → Deploy keys</a>, en lecture seule.</p>'
+                        f'<pre>{escape(public)}</pre>' + web_form(code, field + f'<input type="hidden" name="channel" value="{channel}"><button>Tester l’accès au dépôt</button>', 'test') + back)
+            if action == 'key':
+                return key_page, None
+            try:
+                tag = latest_tag(url, key=key, beta=channel == 'beta')
+                if 'minimum_tag' in product and version_key(tag) < version_key(product['minimum_tag']):
+                    return f'<p>La release {escape(tag)} est trop ancienne : kit compatible à partir de {escape(product["minimum_tag"])}.</p>' + key_page, None
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+                return '<p>Accès impossible ou aucune release compatible. Vérifier la clé et le canal.</p>' + key_page, None
+            tags[name] = tag
+            return f'<p>Version proposée : <strong>{escape(tag)}</strong>. La signature sera vérifiée avant tout lancement de code.</p>' + web_form(code, field + '<button>Télécharger et confirmer</button>', 'confirm-online') + back, None
+        raise ValueError('Étape invalide.')
+    return callback
+
+
+def choose_web(online, direct, hint=None):
     while True:
-        answer = input('\nNuméro ou nom du produit : ').strip().upper()
-        product = dict((str(i), name) for i, name in enumerate(names, 1)).get(answer, answer)
-        if product in names:
-            cleanup = '' if direct else ' Les autres kits seront supprimés après préparation.'
-            confirm = input(f'Installer {product} ?{cleanup} Taper {product} pour confirmer : ').strip().upper()
-            if confirm == product:
-                return product
-        print('Réponse non reconnue.')
+        chosen = serve_setup('Choisir un produit', catalogue_page(online, direct, hint))
+        name = chosen['product']
+        if 'tag' not in chosen:
+            if direct or not bundled(name):
+                raise RuntimeError('Une release vérifiée est obligatoire.')
+            return name
+        try:
+            key, _ = deploy_key(name)
+            prepare_kit(name, f'git@github.com:AKRONYM-DEV/{PRODUCTS[name]["repository"]}.git', chosen['tag'], key)
+            return name
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+            print(f'Kit non préparé : {exc}. Retour à l’assistant avec un nouveau code.', flush=True)
+
+
+def install_web_helper():
+    """Product adapters may use the same verified HTTPS deployment helper, including on old OVAs."""
+    WEB_HELPER.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=WEB_HELPER.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        handle.write(Path(__file__).read_bytes())
+    try:
+        temp.chmod(0o644)
+        temp.replace(WEB_HELPER)
+        capture(('restorecon', str(WEB_HELPER)))
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def main(argv):
@@ -1119,44 +1342,30 @@ def main(argv):
     xml = '' if direct else read_ovf()
     props = ovf_properties(xml)
     online = not args.hors_ligne and props.get('vm.catalogue') != 'Hors ligne' and trust_configured()
+    if not direct and not args.base_actualise:
+        if not prepare_network(props):
+            sys.exit('Réseau requis pour le choix du produit dans le navigateur. Relancer depuis la console.')
     if online and not args.base_actualise:
         print('Recherche du socle AKRONYM public…', flush=True)
-        online = True if direct else prepare_network(props)
-        if online:
-            refresh_base(argv)
+        refresh_base(argv)
     elif not online:
-        reason = ' (aucun signataire configuré)' if not trust_configured() else ''
-        print(f'Mode hors ligne{reason} : les kits embarqués restent utilisables.', flush=True)
-    product = args.produit.upper() if args.produit else ovf_role(xml)
-    if product and product not in PRODUCTS:
-        sys.exit('Produit inconnu dans le catalogue.')
-    if not product or (not online and not bundled(product)):
-        product = ask(online, direct=direct)
-    else:
-        print(f'\nProduit choisi : {PRODUCTS[product]["title"]}')
+        print('Mode hors ligne : les kits embarqués restent utilisables via le navigateur.', flush=True)
+    # Old OVFs and --produit can only preselect a radio button; never bypass browser confirmation.
+    hint = args.produit.upper() if args.produit else ovf_role(xml)
+    product = choose_web(online, direct, hint)
     if direct:
-        # Ne jamais reprendre ni verrouiller un compte préexistant sur un système non issu de notre OVA.
         try:
             pwd.getpwnam(PRODUCTS[product]['account'])
         except KeyError:
             pass
         else:
-            sys.exit('Compte d’administration déjà présent : utiliser une VM neuve ou vérifier la préparation interrompue.')
-    if online:
-        if direct or not bundled(product) or input('Télécharger une version depuis GitHub ? [O/n] : ').strip().upper() != 'N':
-            try:
-                ready = get_product_online(product)
-            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
-                print(f'Préparation de la connexion impossible : {exc}')
-                ready = False
-            if not ready and (direct or not bundled(product)):
-                sys.exit('Ce produit nécessite une release accessible et vérifiée. Relancer le sélecteur pour réessayer.')
-            if not ready and input('Installer le kit embarqué à la place ? [o/N] : ').strip().upper() != 'O':
-                sys.exit('Installation annulée ; aucun choix définitif effectué.')
+            sys.exit('Compte d’administration déjà présent : aucun choix définitif effectué.')
     if not bundled(product):
         sys.exit('Kit non disponible, aucun disque ou compte modifié.')
+    if product == 'AKROSOC':
+        install_web_helper()
     disk = choose_install_storage(product, direct)
-    if direct:
+    if direct and product != 'AKROSOC':
         print('Attention : l’assistant du produit demandera les paramètres réseau définitifs ; utiliser la console locale.')
     return apply(product, disk, direct=direct)
 

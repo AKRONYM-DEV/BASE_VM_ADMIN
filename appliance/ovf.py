@@ -7,16 +7,11 @@ Matériel : 2 vCPU, 4 Go, UEFI, contrôleur PVSCSI, VMXNET3, deux disques (syst�
 Propriétés : produit à installer (vm.role), réseau commun (vm.*), puis celles de chaque produit, lues dans son
 propre appliance/ovf.py à l'étiquette embarquée (arp.*, acm.*) sans leurs champs réseau. Aucun secret.
 """
-import runpy
 import sys
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
-COMMON = ('hostname', 'ip', 'gateway', 'dns_servers', 'dns_search', 'ntp')
 NETWORK = (
-    ('vm.role', 'Produit', 'Produit à installer', 'ARP (reverse proxy, exposé) ou ACM (certificats, interne). '
-     'Un seul produit par VM ; « à choisir à la console » : question au premier démarrage.',
-     ('à choisir à la console', 'ARP', 'ACM')),
     ('vm.catalogue', 'Produit', 'Catalogue', 'Automatique : socle et produits GitHub si les signataires sont configurés. Hors ligne : kits embarqués seulement.',
      ('Automatique', 'Hors ligne')),
     ('vm.hostname', 'Réseau', 'Nom d’hôte', 'Nom court de la VM, par exemple reverse01 ou acm-01.', None),
@@ -30,15 +25,8 @@ NETWORK = (
 
 
 def merged(arp_ovf, acm_ovf):
-    """Propriétés de l'OVA commune : produit, réseau, puis ARP et ACM sans leurs champs réseau."""
-    props = list(NETWORK)
-    for path, name in ((arp_ovf, 'ARP'), (acm_ovf, 'ACM')):
-        for key, group, label, description, choices in runpy.run_path(str(path))['PROPERTIES']:
-            if key.split('.', 1)[1] in COMMON:
-                continue
-            props.append((key, f'{name} — {group}' if group != name else f'{name} (si produit = {name})',
-                          label, description, choices))
-    return props
+    """Les arguments historiques restent acceptés par le constructeur OVA."""
+    return list(NETWORK)
 
 
 def attr(value):
@@ -80,7 +68,7 @@ def descriptor(version, disks, props):
         <rasd:ResourceType>17</rasd:ResourceType>
       </Item>''' for index in range(1, len(disks) + 1))
     return f'''<?xml version="1.0" encoding="UTF-8"?>
-<!-- Appliance AKRONYM (ACM ou ARP) {version} - Rocky Linux 10.3 (BASE_VM_ADMIN appliance/ovf.py) -->
+<!-- Appliance AKRONYM {version} - Rocky Linux 10.3 (BASE_VM_ADMIN appliance/ovf.py) -->
 <Envelope vmw:buildId="akronym-{version}" xmlns="http://schemas.dmtf.org/ovf/envelope/1"
     xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1"
     xmlns:rasd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_ResourceAllocationSettingData"
@@ -101,11 +89,11 @@ def descriptor(version, disks, props):
     </Network>
   </NetworkSection>
   <VirtualSystem ovf:id="akronym-appliance">
-    <Info>Appliance AKRONYM (ACM ou ARP)</Info>
+    <Info>Appliance AKRONYM</Info>
     <Name>akronym-appliance-{version}</Name>
     <ProductSection ovf:required="false">
       <Info>Paramètres du premier démarrage</Info>
-      <Product>Appliance AKRONYM (ACM ou ARP)</Product>
+      <Product>Appliance AKRONYM</Product>
       <Vendor>AKRONYM</Vendor>
       <Version>{version}</Version>
       <FullVersion>{version}</FullVersion>

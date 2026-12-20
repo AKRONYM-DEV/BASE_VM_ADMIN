@@ -1,4 +1,4 @@
-# Appliance AKRONYM : catalogue et choix du produit sur la console (tty1) au premier demarrage,
+# Appliance AKRONYM : reseau sur tty1, catalogue signe et choix du produit dans le navigateur,
 # puis lancement de l'assistant du produit choisi. Une seule fois.
 [Unit]
 Description=Appliance AKRONYM - catalogue et choix du produit

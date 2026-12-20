@@ -97,10 +97,8 @@ class Ovf(unittest.TestCase):
             acm.write_text(ACM_OVF, encoding='ascii')
             props = ovf.merged(arp, acm)
         keys = [p[0] for p in props]
-        self.assertEqual(keys[:8], ['vm.role', 'vm.catalogue', 'vm.hostname', 'vm.ip', 'vm.gateway', 'vm.dns_servers',
-                                    'vm.dns_search', 'vm.ntp'])
-        self.assertEqual(keys[8:], ['arp.node', 'arp.client_id', 'acm.dns'])      # sans les champs réseau
-        self.assertEqual(dict((p[0], p[1]) for p in props)['acm.dns'], 'ACM (si produit = ACM)')
+        self.assertEqual(keys, ['vm.catalogue', 'vm.hostname', 'vm.ip', 'vm.gateway', 'vm.dns_servers',
+                                'vm.dns_search', 'vm.ntp'])
         envelope = ElementTree.fromstring(ovf.descriptor('arp0.28.5-acm0.27.0', [('a.vmdk', 10, 40), ('b.vmdk', 20, 20)],
                                                          props))
         ns = '{http://schemas.dmtf.org/ovf/envelope/1}'
@@ -108,7 +106,7 @@ class Ovf(unittest.TestCase):
         self.assertEqual(len(envelope.findall(f'.//{ns}Disk')), 2)
         text = ElementTree.tostring(envelope, encoding='unicode')
         self.assertIn('vmx-17', text)                                     # ESXi 7.0 et ultérieur
-        self.assertIn('à choisir à la console', text)
+        self.assertNotIn('vm.role', text)
 
 
 class Choice(unittest.TestCase):
@@ -177,7 +175,7 @@ class Choice(unittest.TestCase):
                 patch.object(self.choice, 'read_ovf') as ovf, \
                 patch.object(self.choice, 'prepare_network') as network, \
                 patch.object(self.choice, 'refresh_base') as refresh, \
-                patch.object(self.choice, 'get_product_online', return_value=True) as product, \
+                patch.object(self.choice, 'choose_web', return_value='ARP') as product, \
                 patch.object(self.choice, 'bundled', return_value=True), \
                 patch.object(self.choice.pwd, 'getpwnam', side_effect=KeyError), \
                 patch.object(self.choice, 'data_disk') as disk, \
@@ -192,7 +190,7 @@ class Choice(unittest.TestCase):
             disk.assert_not_called()
             choose.assert_called_once_with('ARP')
             refresh.assert_called_once_with(args)
-            product.assert_called_once_with('ARP')
+            product.assert_called_once_with(True, True, 'ARP')
             apply.assert_called_once_with('ARP', None, direct=True)
 
     def test_direct_bootstrap_requires_trust_and_no_existing_account(self):
@@ -200,7 +198,7 @@ class Choice(unittest.TestCase):
                 patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
                 patch.object(self.choice.os, 'geteuid', return_value=0), \
                 patch.object(self.choice, 'trust_configured', return_value=False), \
-                patch.object(self.choice, 'get_product_online') as product:
+                patch.object(self.choice, 'choose_web') as product:
             with self.assertRaises(SystemExit):
                 self.choice.main(['--installation-directe', '--produit', 'ARP'])
             product.assert_not_called()
@@ -211,10 +209,10 @@ class Choice(unittest.TestCase):
                 patch.object(self.choice, 'check_direct_network'), \
                 patch.object(self.choice.pwd, 'getpwnam', return_value=object()), \
                 patch.object(self.choice, 'refresh_base'), \
-                patch.object(self.choice, 'get_product_online') as product:
+                patch.object(self.choice, 'choose_web', return_value='ARP') as product:
             with self.assertRaises(SystemExit):
                 self.choice.main(['--installation-directe', '--produit', 'ARP'])
-            product.assert_not_called()
+            product.assert_called_once_with(True, True, 'ARP')
 
     def test_direct_no_fallback_to_unverified_kit(self):
         with tempfile.TemporaryDirectory() as folder, \
@@ -224,10 +222,10 @@ class Choice(unittest.TestCase):
                 patch.object(self.choice, 'check_direct_network'), \
                 patch.object(self.choice, 'refresh_base'), \
                 patch.object(self.choice.pwd, 'getpwnam', side_effect=KeyError), \
-                patch.object(self.choice, 'get_product_online', return_value=False), \
+                patch.object(self.choice, 'choose_web', side_effect=RuntimeError('Kit non vérifié')), \
                 patch.object(self.choice, 'bundled', return_value=True), \
                 patch.object(self.choice, 'apply') as apply:
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(RuntimeError):
                 self.choice.main(['--installation-directe', '--produit', 'ARP'])
             apply.assert_not_called()
 
@@ -716,16 +714,99 @@ class Online(unittest.TestCase):
             self.assertFalse(self.choice.prepare_network({}))
 
     def test_future_product_selection(self):
-        future = dict(self.choice.PRODUCTS['ARP'], title='AkroSOC', kit='/opt/akrosoc-kit',
-                      key='/root/.ssh/akrosoc_deploy', files=('/usr/local/sbin/akrosoc-premier-demarrage',))
-        with patch.dict(self.choice.PRODUCTS, {'AKROSOC': future}):
-            steps, _ = self.choice.plan('AKROSOC', None)
-            removals = [s for s in steps if s[0] == 'rm']
-            self.assertEqual(len(removals), 2)
-            self.assertTrue(any('/opt/arp-kit' in s for s in removals))
-            self.assertTrue(any('/opt/akronym-cm-kit' in s for s in removals))
-            with patch('builtins.input', side_effect=['3', 'AKROSOC']):
-                self.assertEqual(self.choice.ask(online=True), 'AKROSOC')
+        steps, _ = self.choice.plan('AKROSOC', None)
+        removals = [s for s in steps if s[0] == 'rm']
+        self.assertEqual(len(removals), 2)
+        self.assertTrue(any('/opt/arp-kit' in s for s in removals))
+        self.assertTrue(any('/opt/akronym-cm-kit' in s for s in removals))
+        with patch.object(self.choice, 'bundled', return_value=False):
+            online = self.choice.catalogue_page(True, False)
+            self.assertIn('AKROSOC', online({}, 'code')[0])
+            self.assertNotIn('AKROSOC', self.choice.catalogue_page(False, False)({}, 'code')[0])
+            with self.assertRaises(ValueError):
+                online({'action':'confirm-online', 'product':'AKROSOC'}, 'code')
+        with self.assertRaises(ValueError):
+            self.choice.plan('AKROSOC', '/dev/sdb')
+        self.assertIsNone(self.choice.choose_install_storage('AKROSOC', False))
+
+    def test_legacy_ovf_role_never_bypasses_web(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
+                patch.object(self.choice.os, 'geteuid', return_value=0), \
+                patch.object(self.choice, 'trust_configured', return_value=True), \
+                patch.object(self.choice, 'read_ovf', return_value=Choice.env(self, 'ACM')), \
+                patch.object(self.choice, 'prepare_network', return_value=True), \
+                patch.object(self.choice, 'refresh_base'), \
+                patch.object(self.choice, 'choose_web', side_effect=RuntimeError('cancel')) as web, \
+                patch.object(self.choice, 'apply') as apply:
+            with self.assertRaises(RuntimeError):
+                self.choice.main([])
+            web.assert_called_once_with(True, False, 'ACM')
+            apply.assert_not_called()
+
+    def test_web_authentication_and_explicit_confirmation(self):
+        import threading
+        import http.client
+        from urllib.parse import urlencode
+        result = {}
+        with patch.object(self.choice, 'bundled', side_effect=lambda n: n == 'ARP'):
+            page = self.choice.catalogue_page(False, False)
+            handler = self.choice.setup_handler('Catalogue', None, 'code-secret', time.monotonic()+60, page, result)
+            with self.choice.HTTPServer(('127.0.0.1', 0), handler) as server:
+                th = threading.Thread(target=server.serve_forever, daemon=True); th.start()
+                try:
+                    def request(form):
+                        conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+                        conn.request('POST', '/', urlencode(form), {'Content-Type':'application/x-www-form-urlencoded'})
+                        response = conn.getresponse(); out = (response.status, response.read().decode()); conn.close(); return out
+                    status, body = request({'action':'confirm-offline','product':'ARP','code':'wrong'})
+                    self.assertEqual(status, 403); self.assertFalse(result)
+                    status, body = request({'code':'code-secret'})
+                    self.assertEqual(status, 200); self.assertIn('ARP', body); self.assertNotIn('AKROSOC', body)
+                    status, body = request({'code':'code-secret','action':'confirm-offline','product':'AKROSOC'})
+                    self.assertEqual(status, 400); self.assertFalse(result)
+                    status, body = request({'code':'code-secret','action':'confirm-offline','product':'ARP'})
+                    self.assertEqual(status, 200); self.assertEqual(result, {'product':'ARP'})
+                finally:
+                    server.shutdown(); th.join()
+
+    def test_setup_https_request(self):
+        import ssl
+        import threading
+        import http.client
+        from urllib.parse import urlencode
+        if not __import__('shutil').which('openssl'):
+            self.skipTest('openssl absent')
+        result = {}
+        with tempfile.TemporaryDirectory() as folder, patch.object(self.choice, 'bundled', side_effect=lambda n: n == 'ARP'):
+            cert, key = str(Path(folder)/'cert.pem'), str(Path(folder)/'key.pem')
+            subprocess.run(('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                            '-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost','-keyout',key,'-out',cert),
+                           check=True, capture_output=True)
+            page = self.choice.catalogue_page(False, False)
+            handler = self.choice.setup_handler('Catalogue', None, 'code-secret', time.monotonic()+60, page, result)
+            with self.choice.HTTPServer(('127.0.0.1',0), handler) as server:
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert,key)
+                server.socket = ctx.wrap_socket(server.socket, server_side=True)
+                th = threading.Thread(target=server.serve_forever, daemon=True); th.start()
+                try:
+                    client = ssl.create_default_context(cafile=cert)
+                    conn = http.client.HTTPSConnection('localhost',server.server_port,context=client,timeout=3)
+                    conn.request('POST','/',urlencode({'code':'code-secret','action':'confirm-offline','product':'ARP'}),
+                                 {'Content-Type':'application/x-www-form-urlencoded'})
+                    response=conn.getresponse(); self.assertEqual(response.status,200)
+                    self.assertEqual(response.getheader('Cache-Control'),'no-store'); response.read();conn.close()
+                    self.assertEqual(result, {'product':'ARP'})
+                finally:
+                    server.shutdown();th.join()
+
+    def test_web_retry_after_failed_kit_never_falls_back_automatically(self):
+        with patch.object(self.choice, 'serve_setup', side_effect=[{'product':'ARP','tag':'v1.0.0'}, RuntimeError('cancel')]) as web, \
+                patch.object(self.choice, 'deploy_key', return_value=(Path('/tmp/key'), 'public')), \
+                patch.object(self.choice, 'prepare_kit', side_effect=RuntimeError('signature invalide')):
+            with self.assertRaises(RuntimeError):
+                self.choice.choose_web(True, False)
+            self.assertEqual(web.call_count, 2)
 
     def test_private_deploy_key_reused(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -802,10 +883,27 @@ class Online(unittest.TestCase):
             with patch.object(self.choice, 'CONFIG', p), patch.object(self.choice, 'KNOWN_HOSTS', p/'known_hosts'), \
                     patch.object(self.choice, 'deploy_key', return_value=(p/'key', 'ssh-ed25519 test')), \
                     patch.object(self.choice, 'latest_tag', side_effect=RuntimeError('Permission denied')), \
-                    patch.object(self.choice, 'prepare_kit') as kit, \
-                    patch('builtins.input', side_effect=['S', '', 'H']):
-                self.assertFalse(self.choice.get_product_online('ARP'))
+                    patch.object(self.choice, 'prepare_kit') as kit:
+                page = self.choice.catalogue_page(True, False)
+                content, chosen = page({'action':'test', 'product':'ARP','channel':'stable'}, 'code')
+                self.assertIn('Accès impossible', content)
+                self.assertIsNone(chosen)
+                with self.assertRaises(ValueError):
+                    page({'action':'confirm-online','product':'ARP'}, 'code')
                 kit.assert_not_called()
+
+    def test_successful_online_catalogue_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            with patch.object(self.choice, 'CONFIG', p), patch.object(self.choice, 'KNOWN_HOSTS', p/'known_hosts'), \
+                    patch.object(self.choice, 'deploy_key', return_value=(p/'key', 'ssh-ed25519 test')), \
+                    patch.object(self.choice, 'latest_tag', return_value='v0.2.0') as latest:
+                page = self.choice.catalogue_page(True, False)
+                _, chosen = page({'action':'test','product':'AKROSOC','channel':'stable'}, 'code')
+                self.assertIsNone(chosen)
+                latest.assert_called_once_with('git@github.com:AKRONYM-DEV/AKROSOC.git', key=p/'key', beta=False)
+                _, chosen = page({'action':'confirm-online','product':'AKROSOC'}, 'code')
+                self.assertEqual(chosen, {'product':'AKROSOC','tag':'v0.2.0'})
 
 
 if __name__ == '__main__':

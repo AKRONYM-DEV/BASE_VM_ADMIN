@@ -17,7 +17,7 @@ Installation universelle AKRONYM sur Rocky Linux 10 x86_64 (serveur ou VM neuve)
   sudo bash appliance/installer-rocky.sh --signataires /chemin/signature.pub [--produit NOM]
 
 --signataires FICHIER   Cle(s) publique(s) de signature AKRONYM, une par ligne (obligatoire).
---produit NOM           Preselection facultative du produit ; menu dynamique sinon.
+--produit NOM           Preselection facultative dans le navigateur ; confirmation web obligatoire.
 --help                  Affiche cette aide sans modification.
 
 Disque de sauvegarde facultatif : selection et confirmation explicites avant tout formatage.
@@ -54,10 +54,10 @@ flock -n 9 || die 'Une installation est deja en cours.'
 [[ ! -e /etc/akronym-appliance.version ]] || die 'OVA existante : utiliser son selecteur de premier demarrage.'
 [[ ! -e $CONFIG/produit ]] || die "Un produit est deja choisi : $(< "$CONFIG/produit"). Suivre la procedure de reprise."
 # Refuser les installations existantes, y compris celles provenant des installateurs historiques.
-for path in /etc/rpadmin /opt/rpadmin /var/lib/rpadmin /etc/akronym-cm /opt/akronym-cm /var/lib/akronym-cm; do
+for path in /etc/rpadmin /opt/rpadmin /var/lib/rpadmin /etc/akronym-cm /opt/akronym-cm /var/lib/akronym-cm /etc/akrosoc /opt/akrosoc /var/lib/akrosoc; do
     [[ ! -e $path ]] || die "Installation existante detectee : $path. Utiliser une nouvelle VM."
 done
-for account in arpadmin acmadmin rpadmin acm; do
+for account in arpadmin acmadmin rpadmin acm akrosocadmin akrosoc; do
     if getent passwd "$account" >/dev/null; then die "Compte existant detecte : $account. Utiliser une nouvelle VM."; fi
 done
 systemctl is-active --quiet NetworkManager || die 'NetworkManager doit etre actif et le reseau configure.'
