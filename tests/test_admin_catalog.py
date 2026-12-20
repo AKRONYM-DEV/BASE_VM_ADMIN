@@ -14,7 +14,7 @@ class Catalog(unittest.TestCase):
         soc=catalog.route_map("AKROSOC")
         self.assertEqual(len(arp),19)
         self.assertEqual(len(acm),19)
-        self.assertEqual(len(soc),14)
+        self.assertEqual(len(soc),17)
         self.assertIn("edl",arp);self.assertIn("akrosoc",arp)
         for profile in (acm,soc):
             self.assertNotIn("edl",profile);self.assertNotIn("akrosoc",profile)
@@ -27,7 +27,7 @@ class Catalog(unittest.TestCase):
         cluster=catalog.route_map("ACM",cluster=True)
         self.assertEqual(set(cluster)-set(acm),{"sync","ha"})
         self.assertEqual(catalog.route_map("AKROSOC",cluster=True),soc)
-        self.assertNotIn("sso",soc)
+        self.assertIn("sso",soc)
         self.assertIn("sso",[e.item.key for e in catalog.entries("AKROSOC",include_missing=True)])
         self.assertNotIn("edl",[e.item.key for e in catalog.entries("AKROSOC",include_missing=True)])
 
@@ -43,8 +43,8 @@ class Catalog(unittest.TestCase):
                 body=common_ui.product_admin_tiles(p,cluster=c)
                 self.assertEqual(set(re.findall(r'href="([^"]+)"',body)),set(catalog.route_map(p,cluster=c).values()))
                 self.assertNotIn("Non intégré",body)
-        self.assertIn("Lecture seule",common_ui.product_admin_tiles("AKROSOC"))
-        self.assertIn("Non intégré",common_ui.product_admin_tiles("AKROSOC",include_missing=True))
+        self.assertIn("Versions et audit",common_ui.product_admin_tiles("AKROSOC"))
+        self.assertNotIn("Non intégré",common_ui.product_admin_tiles("AKROSOC",include_missing=True))
         self.assertNotIn("EDL",common_ui.product_admin_tiles("AKROSOC",include_missing=True))
         self.assertNotIn("/admin/ssh",common_ui.product_admin_tiles("ARP",role="reader"))
         passive=common_ui.product_admin_tiles("ACM",cluster=True,passive=True)

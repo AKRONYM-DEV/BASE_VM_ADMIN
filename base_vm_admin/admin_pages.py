@@ -337,3 +337,55 @@ def proxy_access_body(s,status,*,client,port,cluster=False,url="/admin/access",a
     form=action_form(s,url,fields,"Appliquer sur les deux nœuds" if cluster else "Appliquer")
     form=form.replace('class="row admin-shared-form"','class="row admin-shared-form" data-confirm="Appliquer cette politique (Nginx + firewalld) ?"',1)
     return ('<div class="flash err">'+h(error)+'</div>' if error else '')+card("Politique d’accès HTTPS",form)
+
+
+def network_body(s,state,*,confirmation="",url="/admin/reseau"):
+    fields=state["fields"]
+    pending=state.get("pending")
+    body=card("Interface réseau",definition([("Interface",state["device"]),("IPv4",fields.get("ipv4.addresses")),("Passerelle",fields.get("ipv4.gateway")),("IPv6",fields.get("ipv6.addresses"))]))
+    if pending:
+        return body+card("Confirmation de la modification",
+            paragraphs("Reconnecte-toi sur la nouvelle adresse et confirme avant "+stamp(pending["expires"])+". Sans confirmation, les réglages précédents sont rétablis.")+
+            action_form(s,url,hidden("action","confirm")+hidden("id",pending["id"]),"Confirmer")+
+            action_form(s,url,hidden("action","rollback")+hidden("id",pending["id"]),"Annuler et rétablir"))
+    def split(field):
+        addr=(fields.get(field) or "").split(",")[0].strip()
+        ip,sep,pfx=addr.partition("/")
+        return ip,pfx
+    def dns(field,n):
+        values=(fields.get(field) or "").replace(","," ").split()
+        return values[n] if len(values)>n else ""
+    ip,pfx=split("ipv4.addresses");ip6,pfx6=split("ipv6.addresses")
+    inputs=hidden("action","apply")+hidden("stamp",state["stamp"])
+    for label,key,value,required in (
+        ("Adresse IPv4","node1_ip",ip,True),("Préfixe IPv4","prefix",pfx or "24",True),
+        ("Passerelle IPv4","gateway",fields.get("ipv4.gateway",""),True),
+        ("DNS 1","dns1",dns("ipv4.dns",0),True),("DNS 2","dns2",dns("ipv4.dns",1),False),
+        ("NTP 1","ntp1",(state.get("ntp") or [""])[0],False),("NTP 2","ntp2",(state.get("ntp") or ["",""])[1] if len(state.get("ntp") or [])>1 else "",False)):
+        inputs+=input_(label,key,value,required=required)
+    inputs+=select("IPv6","ipv6",(("disabled","Désactivé"),("static","Statique")),"static" if fields.get("ipv6.method")=="manual" else "disabled")
+    for label,key,value in (("Adresse IPv6","node1_ip6",ip6),("Préfixe IPv6","prefix6",pfx6 or "64"),("Passerelle IPv6","gateway6",fields.get("ipv6.gateway","")),("DNS IPv6 1","dns6_1",dns("ipv6.dns",0)),("DNS IPv6 2","dns6_2",dns("ipv6.dns",1))):
+        inputs+=input_(label,key,value,required=False)
+    return body+card("Modifier la configuration réseau",paragraphs("Configuration statique. La console HTTPS reste au port habituel. Le retour arrière est automatique après cinq minutes sans confirmation.")+
+        action_form(s,url,inputs+confirmation+confirm("Appliquer les nouveaux paramètres"),"Appliquer"))
+
+
+def local_accounts_body(s,accounts,*,current,confirmation="",url="/admin/users"):
+    rows=[]
+    for account in accounts:
+        name=account["name"]
+        ops=""
+        if name!="admin" and name!=current:
+            ops=action_form(s,url,hidden("action","delete")+hidden("username",name)+confirmation+confirm("Supprimer ce compte"),"Supprimer","inline")
+        rows.append([h(name),h("Compte de secours" if name=="admin" else "Administrateur"),h("Actif" if account.get("mfa") else "Non configuré"),ops])
+    create=hidden("action","create")+input_("Identifiant","username",maxlen=64)+input_("Mot de passe","password",kind="password",maxlen=256)+input_("Confirmation","confirmation",kind="password",maxlen=256)+confirmation
+    return card("Comptes locaux",table(["Identifiant","Rôle","MFA","Action"],rows))+card("Ajouter un administrateur",action_form(s,url,create,"Créer"))
+
+
+def mfa_body(s,enabled,*,secret="",confirmation="",url="/admin/mfa"):
+    if enabled:
+        return card("Double authentification locale",paragraphs("MFA actif. Chaque code ne peut être utilisé qu’une seule fois.")+action_form(s,url,hidden("action","disable")+confirmation+confirm("Désactiver le MFA"),"Désactiver"))
+    if secret:
+        return card("Associer une application TOTP",paragraphs("Dans l’application d’authentification, créer un compte TOTP (6 chiffres, 30 secondes) avec cette clé :")+
+          '<p class="token">'+h(secret)+'</p>'+action_form(s,url,hidden("action","enable")+confirmation+input_("Premier code","new_code",maxlen=6),"Activer"))
+    return card("Double authentification locale",paragraphs("Ajouter un second facteur TOTP au compte local.")+action_form(s,url,hidden("action","prepare")+confirmation,"Configurer"))

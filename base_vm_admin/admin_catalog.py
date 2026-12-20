@@ -89,8 +89,9 @@ _ROUTES = {
         "vault":"/admin/coffre","audit":"/admin/audit","sync":"/admin/synchronisation","ha":"/admin/reseau#cluster",
     },
     "AKROSOC": {
-        "https":"/admin/https","network":"/admin/reseau","acm":"/admin/acm",
-        "alerts":"/admin/alerts","backups":"/admin/backups","history":"/logs",
+        "https":"/admin/https","network":"/admin/reseau","access":"/admin/access-https",
+        "sso_logs":"/admin/sso/logs","sso":"/admin/sso","acm":"/admin/acm",
+        "alerts":"/admin/alerts","backups":"/admin/backups","history":"/admin/history",
         "security":"/admin/security","ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns",
         "verify":"/admin/verify","support":"/admin/support","updates":"/admin/updates","users":"/admin/users",
     },
@@ -103,8 +104,7 @@ PARTIAL = MappingProxyType({
     "ARP":MappingProxyType({}),
     "ACM":MappingProxyType({}),
     "AKROSOC":MappingProxyType({
-        "network":"Lecture seule", "history":"Audit uniquement",
-        "security":"Contrôles et politique de signature", "users":"Compte local unique",
+        "history":"Versions et audit ; retour arrière par sauvegarde",
     }),
 })
 PRODUCTS = tuple(ROUTES)
