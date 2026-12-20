@@ -8,3 +8,18 @@
   .app-tabs a { padding: 7px 10px; }
   .tiles { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Grille d'administration partagée, y compris dans ACM qui conserve ses tuiles métier. */
+.tiles.admin-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(270px,1fr)); gap:16px; margin:0 0 20px; }
+.admin-grid .tile.card { display:flex; flex-direction:column; gap:6px; color:var(--ink); margin:0; text-decoration:none; padding:20px 22px; background:var(--paper); border:1px solid var(--line); border-radius:var(--radius); }
+.admin-grid .tile.card strong { color:var(--wine); font-size:1rem; margin:0; font-weight:700; }
+.admin-grid .tile.card .muted { color:var(--muted); font-size:.84rem; font-weight:400; }
+.admin-grid .tile.card:hover { border-color:var(--wine); }
+.admin-grid .tile.unavailable:hover { border-color:var(--line); }
+.admin-grid .tile.unavailable strong { color:var(--muted); }
+.admin-grid .state { display:inline-block; margin-top:6px; padding:2px 8px; border-radius:5px; font-size:.78rem; font-weight:600; background:#efeaec; color:var(--muted); align-self:flex-start; }
+.admin-grid .state.ok { background:var(--ok-bg); color:var(--ok); }
+.admin-grid .state.todo { background:var(--warn-bg); color:var(--warn); }
+.admin-grid .state.err { background:var(--crit-bg); color:var(--crit); }
+.topbar .account button { margin:0; }
+@media (max-width:650px) { .tiles.admin-grid { grid-template-columns:minmax(0,1fr); } }

@@ -43,3 +43,17 @@ class CommonUI(unittest.TestCase):
         for bad in ("//other.example","https://other.example","/\\other.example"):
             with self.assertRaises(ValueError):
                 ui.admin_tiles({"https":bad})
+
+    def test_components_for_other_products(self):
+        header=ui.chrome_header("ACP","Nom <test>","Description",badge='<span id="node">nœud</span>')
+        self.assertIn("Nom &lt;test&gt;",header)
+        self.assertIn('id="node"',header)
+        grid=ui.admin_tiles({"https":"/admin/https","acm":"/admin/acm"},hidden=("acm",),
+                            annotations={"https":'<span class="scope-badge">Local</span>'},show_unavailable=False)
+        self.assertIn('class="tiles admin-grid"',grid)
+        self.assertIn("scope-badge",grid)
+        self.assertNotIn("/admin/acm",grid)
+        self.assertNotIn("Non intégré",grid)
+        self.assertIn(".topbar {",ui.shell_css())
+        self.assertIn(".admin-grid",ui.shell_css())
+        self.assertNotIn(".traffic-kpis",ui.shell_css())

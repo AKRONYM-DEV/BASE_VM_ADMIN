@@ -6,6 +6,10 @@
   du bandeau, de la navigation, du pied de page, de la connexion et de la grille Administration.
 - Catalogue ordonné des menus transverses : liens vers les fonctions réellement disponibles ;
   capacités non intégrées signalées sans action fictive.
+- Composants chrome et grille réutilisables par les gabarits Jinja ARP et le rendu ACM ;
+  annotations cluster et politiques de visibilité conservées.
+- Contrôles système communs en lecture seule (réseau, sécurité, vérification de l'installation)
+  s'appuyant sur les commandes bornées du moteur Support.
 
 ## 0.7.3
 

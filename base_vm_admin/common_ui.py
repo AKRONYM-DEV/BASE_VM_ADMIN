@@ -48,7 +48,7 @@ ADMIN_ITEMS = (
     AdminItem("users", "Comptes locaux", "Comptes d'administration et authentification."),
 )
 
-def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavailable=True):
+def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavailable=True, hidden=(), annotations=None):
     """Routes et états sont propres au produit ; aucun lien vers une fonction absente.
 
     routes : mapping de la clé vers une route locale active.
@@ -57,8 +57,11 @@ def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavai
     extra : AdminItem supplémentaires propres au produit.
     """
     states, descriptions = states or {}, descriptions or {}
+    annotations = annotations or {}
     result = []
     for item in (*ADMIN_ITEMS, *extra):
+        if item.key in hidden:
+            continue
         url = routes.get(item.key)
         if not url and not show_unavailable:
             continue
@@ -67,6 +70,9 @@ def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavai
             status = ("info", "Non intégré")
         detail = descriptions.get(item.key, item.description)
         content = f'<strong>{h(item.label)}</strong><span class="muted small">{h(detail)}</span>'
+        if item.key in annotations:
+            # Trusted fragment from the product (e.g. ACM cluster scope badge).
+            content += annotations[item.key]
         if status:
             kind, label = status
             kind = kind if kind in ("ok", "info", "todo", "err") else "info"
@@ -77,7 +83,7 @@ def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavai
             result.append(f'<a class="tile card" href="{h(url)}">{content}</a>')
         else:
             result.append(f'<div class="tile card unavailable" aria-disabled="true">{content}</div>')
-    return '<div class="tiles">' + "".join(result) + '</div>'
+    return '<div class="tiles admin-grid">' + "".join(result) + '</div>'
 
 def navigation(sections, active=None, *, label="Navigation"):
     items = []
@@ -85,6 +91,35 @@ def navigation(sections, active=None, *, label="Navigation"):
         current = ' aria-current="page"' if key == active else ''
         items.append(f'<a href="{h(url)}"{current}>{h(title)}</a>')
     return f'<nav class="app-tabs" aria-label="{h(label)}">{"".join(items)}</nav>'
+
+def chrome_header(product, name, subtitle, *, linked=True, badge="", account=""):
+    """Bandeau unique ; les fragments badge/account viennent du produit, déjà échappés."""
+    logo = '<img src="/static/akronym.svg" alt="AKRONYM">'
+    logo = f'<a class="brand" href="/" aria-label="{h(name)}, tableau de bord">{logo}</a>' if linked else f'<span class="brand">{logo}</span>'
+    return (f'<header class="topbar"><div class="topbar-inner">{logo}'
+            f'<div class="brand-app"><strong>{h(product)}</strong><small>{h(subtitle)}</small></div>{badge}{account}</div></header>')
+
+
+def chrome_footer(name, product, version, node=""):
+    return ('<footer class="version"><small>' + h(name) + ' (' + h(product) + ') ' + h(version)
+            + (' · ' + h(node) if node else '') + '</small></footer>')
+
+
+def page_heading(title, note=""):
+    return f'<header class="page-head"><h1>{h(title)}</h1>' + (f'<span class="muted">{h(note)}</span>' if note else '') + '</header>'
+
+
+def shell_css():
+    """Adaptation ACM : uniquement les règles du chrome ARP, pas ses tableaux métier.
+    Les sélecteurs proviennent du CSS source, sans seconde palette."""
+    css = asset("style.css")[0].decode("utf-8")
+    foundation = css.split("/* Bandeau */", 1)[0]
+    chrome = css.split("/* Bandeau */", 1)[1].split(".card {", 1)[0]
+    login = css.split("/* Connexion */", 1)[1].split("/* Accès par URL", 1)[0]
+    messages = css.split("/* Messages */", 1)[1].split("/* Code, diff, journaux */", 1)[0]
+    return foundation + chrome + login + messages + asset("common.css")[0].decode("utf-8")
+
+
 
 def document(title, body, *, product, name, subtitle, version, node="", csrf=None, user="admin",
              role="Administrateur", account_url=None, sections=(), active=None, subnav="", crumbs="",
@@ -103,10 +138,7 @@ def document(title, body, *, product, name, subtitle, version, node="", csrf=Non
         acc = (f'<div class="account">{who}<form method="post" action="/logout">'
                f'<input type="hidden" name="csrf" value="{h(csrf)}"><button>Se déconnecter</button></form></div>')
     badge = f'<div class="node-pill" title="Nœud qui sert cette interface"><span class="dot"></span><span>{h(node)}</span></div>' if authenticated and node else ""
-    logo = '<img src="/static/akronym.svg" alt="AKRONYM">'
-    logo = f'<a class="brand" href="/" aria-label="{h(name)}, tableau de bord">{logo}</a>' if authenticated else f'<span class="brand">{logo}</span>'
-    topbar = (f'<header class="topbar"><div class="topbar-inner">{logo}'
-              f'<div class="brand-app"><strong>{h(product)}</strong><small>{h(subtitle)}</small></div>{badge}{acc}</div></header>')
+    topbar = chrome_header(product, name, subtitle, linked=authenticated, badge=badge, account=acc)
     styles = '<link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/common.css">' + "".join(f'<link rel="stylesheet" href="{h(url)}">' for url in extra_styles)
     js = "".join(f'<script src="{h(url)}" defer></script>' for url in scripts)
     if authenticated:
@@ -120,10 +152,7 @@ def document(title, body, *, product, name, subtitle, version, node="", csrf=Non
         main = f'<main>{tabs}{crumbs}{flash}{head}{subnav}{body}</main>'
     else:
         main = f'<div class="login-wrap">{body}</div>'
-    footer = f'<footer class="version"><small>{h(name)} ({h(product)}) {h(version)}'
-    if authenticated and node:
-        footer += f' · {h(node)}'
-    footer += '</small></footer>'
+    footer = chrome_footer(name, product, version, node if authenticated else "")
     cls = '' if authenticated else ' class="login-body"'
     return ('<!doctype html><html lang="fr"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{h(title)} · {h(product)}</title>'

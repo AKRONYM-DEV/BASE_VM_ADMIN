@@ -75,5 +75,24 @@ et les options communes complémentaires. Ne pas redéfinir la palette dans les 
 - Les fragments HTML métier sont produits et échappés par l'application ; sessions, CSRF, SSO,
   permissions et opérations privilégiées restent contrôlés par les produits.
 
-AkroSOC 0.3.1 est le premier consommateur de ce moteur. ARP/ACM servent de référence visuelle ;
-leur migration au moteur partagé nécessite une intégration distincte sans changement de leur charte.
+ARP 0.30.3, ACM 0.27.0-beta.23 et AkroSOC 0.3.1 utilisent ce moteur dans leurs nouveaux kits.
+ARP conserve ses gabarits Jinja métier et son JavaScript : le bandeau, la navigation, le pied de
+page et le catalogue sont rendus par les fonctions partagées. ACM conserve ses styles métier
+(PKI, certificats, appareils, etc.) et ajoute `shell_css()` pour aligner le chrome et le menu.
+Les comptes, CSRF, droits lecteur/admin, annotations de portée cluster et routes restent propres au produit.
+Les entrées non applicables peuvent être masquées (`hidden`), et les entrées spécifiques
+ajoutées (`extra`), sans modifier les libellés communs.
+
+## Contrôles et support
+
+`diagnostics.snapshot(engine, mode, services=...)` utilise les commandes bornées du moteur
+Support, en lecture seule ; les modes réseau, sécurité et vérification de l'installation sont
+fermés et les unités proviennent du profil statique du produit. Le mot « conforme » ne vaut que
+pour le contrôle effectué (pas une certification de sécurité).
+AkroSOC raccorde également `support.Profile` et `Support.dispatch` (archive, debug temporaire,
+PCAP tronqué, suppression et expiration). Le broker privilégié expose uniquement des opérations
+fermées ; l'interface lit des exports temporaires de root avec validation de propriétaire et
+permissions. Jamais de contenu de base client dans l'archive.
+Ne pas confondre les diagnostics en lecture seule avec une modification du réseau ou une
+protection active des secrets. Les mécanismes de configuration, sauvegarde/restauration,
+SSO et haute disponibilité existants restent spécifiques aux produits jusqu'à leur migration validée.
