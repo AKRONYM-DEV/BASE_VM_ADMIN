@@ -48,3 +48,11 @@ commande qui relance ce fichier, groupe lecteur éventuel, commandes, journaux, 
 constats et ajouts propres) et `main(Support(profil), sys.argv[1:])`. Les pages et le transport (socket système
 d'ACM, helper d'ARP) restent au produit. `Bundle` (passé au crochet `extra`) offre `probe()`, `command()`,
 `add_text()` (masquage appliqué), `findings` et `outputs`.
+
+## Certificat HTTPS (0.7.3)
+
+`tls_admin.validate(fullchain_pem, private_key_pem, fqdn)` vérifie la paire serveur,
+le nom, les dates et la chaîne fournie (CA privée explicitement fournie autorisée).
+`tls_admin.describe(path)` renvoie seulement les informations et la chaîne publique.
+L'application conserve son contrôle d'accès, son transport privilégié, les permissions,
+la publication atomique, le redémarrage et le retour arrière spécifiques au produit.
