@@ -94,7 +94,8 @@ recommandé pour ARP et requis pour ACM en déverrouillage automatique. ESXi seu
    dès la publication de la release signée `v0.7.0`, sans reconstruction. Sans réseau Internet, secours embarqué ;
    si l’OVA est ancienne et ne peut pas récupérer la 0.7.0, l’ancien sélecteur console reste disponible.
 2. **Choix du produit dans le navigateur** : ouvrir l’adresse `https://IP_VM:9443/` affichée en console, vérifier
-   l’empreinte du certificat temporaire, saisir le code de déploiement. Filtre IPv4/CIDR administrateur facultatif ;
+   l’empreinte du certificat temporaire, saisir le code court `XXXX-XXXX`, comme dans ARP/ACM (majuscules ou minuscules, tiret facultatif).
+   Une session HTTPS protégée évite de ressaisir le code ; 20 tentatives au maximum. Filtre IPv4/CIDR administrateur facultatif ;
    expiration à 30 minutes. Choisir ARP, ACM, AkroSOC ou un futur produit du catalogue signé. Un ancien `vm.role`
    ou `--produit` ne fait que présélectionner : confirmation web obligatoire.
 3. **Clé GitHub par VM** : choisir GitHub et le canal, copier la clé publique affichée et la déclarer dans

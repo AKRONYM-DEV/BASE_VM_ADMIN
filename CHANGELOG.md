@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.7.1
+
+- Déploiement HTTPS : même code court qu’ARP et ACM (`XXXX-XXXX`, alphabet sans caractères ambigus),
+  avec 20 tentatives maximales par ouverture. Échange unique contre une session HTTPS protégée et jeton CSRF ;
+  aucun code console transmis dans les formulaires suivants. Ce changement s’applique aussi à l’assistant AkroSOC.
+
 ## 0.7.0
 
 - Choix du produit exclusivement dans l’assistant HTTPS commun (`9443`) après configuration réseau et

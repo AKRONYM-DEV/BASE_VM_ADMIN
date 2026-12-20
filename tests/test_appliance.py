@@ -744,6 +744,12 @@ class Online(unittest.TestCase):
             web.assert_called_once_with(True, False, 'ACM')
             apply.assert_not_called()
 
+    def test_deployment_code_format(self):
+        for _ in range(50):
+            code = self.choice.deployment_code()
+            self.assertRegex(code, r'^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$')
+            self.assertEqual(self.choice.display_code(code), code[:4]+'-'+code[4:])
+
     def test_web_authentication_and_explicit_confirmation(self):
         import threading
         import http.client
@@ -751,22 +757,66 @@ class Online(unittest.TestCase):
         result = {}
         with patch.object(self.choice, 'bundled', side_effect=lambda n: n == 'ARP'):
             page = self.choice.catalogue_page(False, False)
-            handler = self.choice.setup_handler('Catalogue', None, 'code-secret', time.monotonic()+60, page, result)
+            handler = self.choice.setup_handler('Catalogue', None, 'ABCD2345', time.monotonic()+60, page, result)
             with self.choice.HTTPServer(('127.0.0.1', 0), handler) as server:
                 th = threading.Thread(target=server.serve_forever, daemon=True); th.start()
                 try:
-                    def request(form):
+                    def request(form=None, path='/', cookie=''):
                         conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
-                        conn.request('POST', '/', urlencode(form), {'Content-Type':'application/x-www-form-urlencoded'})
-                        response = conn.getresponse(); out = (response.status, response.read().decode()); conn.close(); return out
-                    status, body = request({'action':'confirm-offline','product':'ARP','code':'wrong'})
+                        headers = {'Cookie': cookie} if cookie else {}
+                        if form is None:
+                            conn.request('GET', path, headers=headers)
+                        else:
+                            headers['Content-Type'] = 'application/x-www-form-urlencoded'
+                            conn.request('POST', path, urlencode(form), headers)
+                        response = conn.getresponse(); out = (response.status, response.read().decode(), response.getheader('Set-Cookie')); conn.close(); return out
+                    status, body, _ = request({'action':'confirm-offline','product':'ARP','code':'ABCD2345'})
                     self.assertEqual(status, 403); self.assertFalse(result)
-                    status, body = request({'code':'code-secret'})
+                    status, body, _ = request({'code':'wrong'}, '/code')
+                    self.assertEqual(status, 403)
+                    status, body, cookie = request({'code':'abcd-2345'}, '/code')
+                    self.assertEqual(status, 303)
+                    for attr in ('Secure', 'HttpOnly', 'SameSite=Strict'):
+                        self.assertIn(attr, cookie)
+                    cookie = cookie.split(';', 1)[0]
+                    self.assertNotIn('ABCD2345', cookie)
+                    status, body, _ = request(cookie=cookie)
                     self.assertEqual(status, 200); self.assertIn('ARP', body); self.assertNotIn('AKROSOC', body)
-                    status, body = request({'code':'code-secret','action':'confirm-offline','product':'AKROSOC'})
+                    self.assertNotIn('ABCD2345', body)
+                    csrf = re.search(r'name="csrf" value="([0-9a-f]{64})"', body).group(1)
+                    status, _, _ = request({'code':'ABCD-2345'}, '/code')  # one-time code cannot replace session
+                    self.assertEqual(status, 403)
+                    status, _, _ = request({'action':'confirm-offline','product':'ARP','csrf':csrf})
+                    self.assertEqual(status, 403); self.assertFalse(result)
+                    status, _, _ = request({'action':'confirm-offline','product':'ARP','csrf':'forged'}, cookie=cookie)
+                    self.assertEqual(status, 403); self.assertFalse(result)
+                    status, body, _ = request({'action':'confirm-offline','product':'AKROSOC','csrf':csrf}, cookie=cookie)
                     self.assertEqual(status, 400); self.assertFalse(result)
-                    status, body = request({'code':'code-secret','action':'confirm-offline','product':'ARP'})
+                    status, body, _ = request({'action':'confirm-offline','product':'ARP','csrf':csrf}, cookie=cookie)
                     self.assertEqual(status, 200); self.assertEqual(result, {'product':'ARP'})
+                finally:
+                    server.shutdown(); th.join()
+
+    def test_short_code_attempt_limit_is_global(self):
+        import threading
+        import http.client
+        from urllib.parse import urlencode
+        result = {}
+        with patch.object(self.choice, 'catalogue_page') as callback:
+            handler = self.choice.setup_handler('Catalogue', None, 'ABCD2345', time.monotonic()+60, callback, result)
+            with self.choice.HTTPServer(('127.0.0.1', 0), handler) as server:
+                th = threading.Thread(target=server.serve_forever, daemon=True); th.start()
+                try:
+                    def login(code):
+                        conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+                        conn.request('POST', '/code', urlencode({'code':code}), {'Content-Type':'application/x-www-form-urlencoded'})
+                        response=conn.getresponse(); out=(response.status,response.read().decode(),response.getheader('Set-Cookie'));conn.close();return out
+                    self.assertEqual(self.choice.MAX_FAILURES, 20)
+                    for _ in range(self.choice.MAX_FAILURES):
+                        self.assertEqual(login('ZZZZ-ZZZZ')[0], 403)
+                    status, body, cookie = login('ABCD-2345')
+                    self.assertEqual(status, 403); self.assertIn('Trop de codes incorrects', body)
+                    self.assertIsNone(cookie); self.assertFalse(result); callback.assert_not_called()
                 finally:
                     server.shutdown(); th.join()
 
@@ -784,18 +834,25 @@ class Online(unittest.TestCase):
                             '-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost','-keyout',key,'-out',cert),
                            check=True, capture_output=True)
             page = self.choice.catalogue_page(False, False)
-            handler = self.choice.setup_handler('Catalogue', None, 'code-secret', time.monotonic()+60, page, result)
+            handler = self.choice.setup_handler('Catalogue', None, 'ABCD2345', time.monotonic()+60, page, result)
             with self.choice.HTTPServer(('127.0.0.1',0), handler) as server:
                 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert,key)
                 server.socket = ctx.wrap_socket(server.socket, server_side=True)
                 th = threading.Thread(target=server.serve_forever, daemon=True); th.start()
                 try:
                     client = ssl.create_default_context(cafile=cert)
-                    conn = http.client.HTTPSConnection('localhost',server.server_port,context=client,timeout=3)
-                    conn.request('POST','/',urlencode({'code':'code-secret','action':'confirm-offline','product':'ARP'}),
-                                 {'Content-Type':'application/x-www-form-urlencoded'})
-                    response=conn.getresponse(); self.assertEqual(response.status,200)
-                    self.assertEqual(response.getheader('Cache-Control'),'no-store'); response.read();conn.close()
+                    def request(method, path, form=None, cookie=''):
+                        conn = http.client.HTTPSConnection('localhost',server.server_port,context=client,timeout=3)
+                        headers = {'Cookie':cookie} if cookie else {}
+                        if form is not None: headers['Content-Type'] = 'application/x-www-form-urlencoded'
+                        conn.request(method,path, urlencode(form) if form is not None else None, headers)
+                        response=conn.getresponse(); out=(response.status,response.read().decode(),dict(response.getheaders()));conn.close();return out
+                    status, _, headers = request('POST','/code',{'code':'ABCD-2345'})
+                    self.assertEqual(status,303);cookie=headers['Set-Cookie'].split(';',1)[0]
+                    status, body, headers = request('GET','/',cookie=cookie)
+                    self.assertEqual(status,200);csrf=re.search(r'name="csrf" value="([0-9a-f]{64})"',body).group(1)
+                    status, _, headers=request('POST','/',{'csrf':csrf,'action':'confirm-offline','product':'ARP'},cookie)
+                    self.assertEqual(status,200);self.assertEqual(headers['Cache-Control'],'no-store')
                     self.assertEqual(result, {'product':'ARP'})
                 finally:
                     server.shutdown();th.join()
