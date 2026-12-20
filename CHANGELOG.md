@@ -2,6 +2,10 @@
 
 ## 0.7.6
 
+- Catalogue d’administration unique : 25 entrées, profils ARP/ACM/AkroSOC, rôle lecteur ARP, cluster ACM, fonctions non raccordées masquées.
+- Écrans/formulaires réutilisables (HTTPS, DNS, SSO, journal SSO, accès HTTPS, SSH, ACM, sauvegardes AKBK1, notifications, Cortex, mises à jour, diagnostics et comptes), chargement d’archives commun ; validation CIDR et réseau/NetworkManager extraite d’ARP.
+- Routage métier, authentification, persistance, formats historiques et transactions cluster restent aux adaptateurs.
+
 - Moteurs mutualisés : client ACM Web TLS (HTTPS vérifié, validation de la paire et de l’empreinte), chiffrement de sauvegardes en flux AKBK1 (X25519/HKDF/AES-GCM), notifications SMTP/Teams/SNMP/PRTG repris d’ARP.
 - Première intégration dans AkroSOC ; les formats d’archives et les moteurs opérationnels ARP/ACM existants ne sont pas modifiés dans cette version.
 

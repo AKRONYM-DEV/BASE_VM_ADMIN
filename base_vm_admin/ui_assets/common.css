@@ -23,3 +23,13 @@
 .admin-grid .state.err { background:var(--crit-bg); color:var(--crit); }
 .topbar .account button { margin:0; }
 @media (max-width:650px) { .tiles.admin-grid { grid-template-columns:minmax(0,1fr); } }
+
+/* Formulaires d’administration mutualisés (y compris les pages ACM). */
+.admin-shared-form { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; }
+.admin-shared-form > label { flex:1 1 210px; min-width:0; margin:4px 0; }
+.admin-shared-form > label:not(.confirmation):not(.cb):not(.selection) > input:not([type=checkbox]):not([type=radio]),
+.admin-shared-form > label > textarea, .admin-shared-form > label > select { width:100%; min-width:0; }
+.admin-shared-form > details, .admin-shared-form > p, .admin-shared-form > label.pem { flex:1 0 100%; }
+.admin-shared-form > label.confirmation, .admin-shared-form > label.cb, .admin-shared-form > label.selection { display:flex; gap:8px; align-items:center; }
+.admin-shared-form input[type=checkbox], .admin-shared-form input[type=radio] { width:auto; flex:0 0 auto; accent-color:var(--wine); }
+.admin-shared-form.inline { display:inline-flex; gap:8px; align-items:center; }

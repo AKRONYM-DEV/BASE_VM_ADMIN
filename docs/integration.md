@@ -103,3 +103,72 @@ SSO et haute disponibilité existants restent spécifiques aux produits jusqu'à
 - `backup_crypto.generate()`, `encrypt_file()`, `decrypt_file()` : moteur AKBK1 commun chiffré par blocs, authentification des métadonnées et fin d'archive. Le produit doit définir un périmètre d'archives strict, vérifier la restauration et conserver la clé publique. La clé privée est remise une seule fois à l'administrateur. Nécessite le paquet Python cryptography. Ne pas confondre AKBK1 et les formats historiques ARP/ACM.
 - `notifications.parse_form()`, `dispatch()`, `send_push()` : validation commune et transports SMTP, Teams, SNMP et PRTG. Le produit conserve l'état des contrôles et rappels ; ne jamais publier les champs secrets.
 - AkroSOC est le premier consommateur de ces trois modules. La migration des moteurs historiques ARP/ACM et de leurs formats nécessite des tests de compatibilité séparés.
+
+## Catalogue d’administration unique (0.7.6)
+
+Le fichier `base_vm_admin/admin_catalog.py` est la seule source des **25 entrées** :
+clé stable, libellé, description, moteur, périmètre (tous les produits, produits
+spécifiques, exclusion, cluster), routes historiques et visibilité des lecteurs.
+Le code du produit choisit son profil ; le navigateur ne peut pas le sélectionner.
+
+```python
+from base_vm_admin import admin_catalog, common_ui
+
+# ARP : role = session validée ; states = états des routes remontés par le produit.
+html = common_ui.product_admin_tiles("ARP", role=role, cluster=has_peer, route_states=states)
+# ACM : seule l'annotation HA et les états de fonctionnement sont fournis localement.
+routes = admin_catalog.route_map("ACM", cluster=has_peer)
+html = common_ui.product_admin_tiles("ACM", cluster=has_peer, passive=is_secondary,
+                                     states=states_by_key, annotations=scope_badges)
+# AkroSOC ou future appliance : les routes non raccordées ne sont pas affichées.
+html = common_ui.product_admin_tiles("AKROSOC")
+```
+
+| Entrée/capacité | ARP | ACM | AkroSOC |
+|---|---|---|---|
+| HTTPS, SSH, DNS, Cortex, alertes, sauvegardes, sécurité, support, mises à jour, comptes, historique | Oui | Oui | Oui |
+| Configuration réseau | Oui | Oui | Lecture seule |
+| Accès HTTPS, SSO, journal SSO | Oui | Oui | Non raccordés |
+| Contrôle de l'installation | Oui | Non raccordé | Oui |
+| Certificats depuis ACM | Oui | Non applicable | Oui |
+| EDL, connecteur de collecte AkroSOC | Oui | Non applicable | Non applicable |
+| PKI/ACME, coffre OpenBao, journal d'audit séparé | Non applicable | Oui | Non applicable |
+| Synchronisation et haute disponibilité dédiées | Non applicable (HA dans ses écrans réseau/métier) | Cluster uniquement | Non applicable |
+
+`entries(product, include_missing=True)` permet de connaître les capacités non raccordées.
+Elles ne sont pas remplacées par une route fictive ; jamais de menu d'un autre produit.
+La restriction d'une entrée n'est **pas** une autorisation HTTP/root. Les handlers authentifiés
+doivent toujours vérifier les rôles, le CSRF, la confirmation sensible et la portée HA.
+Le profil ACM secondaire conserve les états et les annotations « Local / Cluster / Mixte » ;
+les opérations primaires continuent de passer par le mécanisme de navigation historiquement prévu.
+
+### Composants communs, adaptateurs
+
+`admin_pages.py` contient les écrans autonomes et les formulaires (sans FastAPI, état de base
+ni appels root) : DNS, SSH, certificats HTTPS et abonnements ACM, notifications, sauvegardes AKBK1,
+import Cortex, mises à jour, support, contrôles, compte local, SSO et journal SSO,
+politique HTTPS simple et variante reverse-proxy. Les paramètres sont des états filtrés,
+un dictionnaire de session limité à `csrf`, et des routes statiques ; le produit conserve
+les contrôleurs et les transports vers ses helpers. Les fragments de confirmation fournis par
+l'adaptateur doivent être déjà échappés et provenir du code serveur. Ne jamais transmettre de
+secret enregistré à une vue et ne jamais inférer une autorisation d'une tuile affichée.
+
+Les formulaires de transfert utilisent `ui_assets/admin-upload.js`, servi comme
+`/static/admin-upload.js`. Les endpoints d'import restent bornés et authentifiés côté produit.
+`access_policy.py` centralise la validation CIDR stricte. `network.py` valide les paramètres
+IPv4/IPv6/DNS/NTP et construit les arguments NetworkManager, sans exécuter de commande.
+ARP conserve ses transactions réseau, snapshots, Keepalived et rollback ; ACM conserve
+ses mécanismes HA PostgreSQL/OpenBao, AkroSOC ses données SQLite.
+
+Pour ajouter un produit, déclarer son profil de routes et capacités **dans ce seul catalogue**,
+raccorder les handlers aux moteurs et vues communs et tester les rôles/liaisons. Une fonction
+particulière (p. ex. EDL) a une seule déclaration dans `FEATURES` et un adaptateur métier.
+Le paquet est toujours figé à un commit du socle ; ne pas télécharger du code public à
+l'exécution d'une VM. Ne jamais copier les secrets, bases client ou code métier privé dans le socle.
+
+État de migration : toutes les listes de menus sont communes ; les vues génériques
+sont consommées par AkroSOC, DNS/SSO/journal/accès par ARP, SSO/accès par ACM.
+Les vues historiques de certains modules ARP/ACM conservent leurs formulaires et leurs
+contrats propres, notamment sauvegardes/format, notifications, réseau éditable, HA, gestion
+de comptes et PKI. On ne remplace pas un mécanisme historisé en production par un autre
+simplement pour uniformiser le menu. Leur migration doit conserver les capacités et formats.
