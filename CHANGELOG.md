@@ -1,5 +1,16 @@
 # Journal des versions
 
+## 0.7.2
+
+- Préparation des kits GitHub en arrière-plan, statut/diagnostic et journal borné dans la session HTTPS,
+  bouton Réessayer sans nouveau code, vérification explicite des tags légers non signés. Expiration après
+  30 minutes d’inactivité, fenêtre maximale de trois heures pour tenir compte des opérations longues.
+- AkroSOC 0.2.1+ : configuration et installation dans cette même session ; pas de second code, étapes et erreurs
+  affichées côté web, aucune réinstallation automatique de données partielles. Les autres assistants et la
+  restauration ARP/ACM conservent leurs étapes spécifiques existantes sur console.
+- `appliance/publier-tag.sh` sur le poste de publication : créer, vérifier et pousser les tags signés de chaque
+  produit avec la même clé AKRONYM, sans modifier les références distantes annotées ou concurrentes.
+
 ## 0.7.1
 
 - Déploiement HTTPS : même code court qu’ARP et ACM (`XXXX-XXXX`, alphabet sans caractères ambigus),

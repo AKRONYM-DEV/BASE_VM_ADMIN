@@ -19,6 +19,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from html import escape
 from urllib.parse import parse_qs
 import secrets
+import threading
+import signal
+import runpy
+from collections import deque
 import ssl
 import time
 import ipaddress
@@ -68,7 +72,7 @@ PRODUCTS = {
                 'assistant': '/usr/local/sbin/akrosoc-premier-demarrage',
                 'kit': '/opt/akrosoc-kit', 'service': 'akrosoc-premier-demarrage.service',
                 'account': 'akrosocadmin', 'gecos': 'Administrateur AkroSOC',
-                'storage': False, 'minimum_tag': 'v0.2.0', 'vg': 'akrosoc', 'lv': 'sauvegardes',
+                'storage': False, 'minimum_tag': 'v0.2.1', 'web_install': True, 'vg': 'akrosoc', 'lv': 'sauvegardes',
                 'mount': '/var/backups/akrosoc',
                 'files': ('/usr/local/sbin/akrosoc-premier-demarrage',
                           '/etc/systemd/system/akrosoc-premier-demarrage.service', '/etc/akrosoc-kit.version')},
@@ -749,7 +753,7 @@ def run(argv, *, noninteractive=False):
     subprocess.run(argv, check=True, env=ENV, stdin=subprocess.DEVNULL if noninteractive else None)
 
 
-def apply(product, disk, direct=False):
+def apply(product, disk, direct=False, *, launch=True, report=None):
     if isinstance(disk, dict) and disk.get('upload'):
         selected = disk
         disk = verify_backup_disk(product, selected['disk']) if selected.get('disk') else None
@@ -762,13 +766,17 @@ def apply(product, disk, direct=False):
         disk = verify_backup_disk(product, disk)
     steps, fstab = plan(product, disk, direct=direct)
     for argv in steps:
+        if report:
+            report('Préparation de la VM : ' + argv[0])
         if argv[0] == 'useradd':
             try:
                 pwd.getpwnam(argv[-1])
                 continue                      # relance après un arrêt : compte déjà créé
             except KeyError:
                 pass
-        if argv[0] == 'pvcreate':
+        if report:
+            progress_command(argv, report, timeout=600)
+        elif argv[0] == 'pvcreate':
             # Aucun -y/-ff : une signature imprévue ne doit jamais pouvoir être confirmée.
             run(argv, noninteractive=True)
         else:
@@ -781,7 +789,12 @@ def apply(product, disk, direct=False):
     DONE.parent.mkdir(mode=0o755, exist_ok=True)
     DONE.write_text(product + '\n', encoding='ascii')
     os.chmod(DONE, 0o644)
-    run(('systemctl', 'disable', 'akronym-premier-demarrage.service'))
+    if report:
+        progress_command(('systemctl', 'disable', 'akronym-premier-demarrage.service'), report, timeout=120)
+    else:
+        run(('systemctl', 'disable', 'akronym-premier-demarrage.service'))
+    if not launch:
+        return 0
     # En installation directe, conserver l'accès à une console série éventuelle. Un SSH/PTY
     # n'est pas sûr pour l'assistant existant : celui-ci remplace les profils réseau.
     if direct and local_console():
@@ -863,13 +876,17 @@ def latest_tag(url, key=None, beta=False):
     return tags[0]
 
 
-def clone_verified(url, tag, target, key=None, timeout=300):
+def clone_verified(url, tag, target, key=None, timeout=300, report=None):
     """Ne pas extraire ni exécuter de code avant la vérification d'une release SSH signée."""
     version_key(tag)
     ref = 'refs/tags/' + tag
+    if report: report(f'Téléchargement de {tag} depuis GitHub')
     git('clone', '--no-checkout', '--single-branch', '--depth=1', '--branch', tag,
         '--', url, str(target), key=key, timeout=timeout)
     # Un tag léger n'a pas de signature. Le nom interne empêche de renommer un ancien tag signé.
+    if report: report('Vérification du tag SSH et du signataire AKRONYM')
+    if git('-C', str(target), 'cat-file', '-t', ref).strip() != 'tag':
+        raise RuntimeError(f'{tag} est un tag léger non signé. Publier un tag SSH signé avec la clé AKRONYM, puis réessayer.')
     annotation = git('-C', str(target), 'cat-file', 'tag', ref)
     if f'tag {tag}' not in annotation.split('\n\n', 1)[0].splitlines():
         raise RuntimeError('Le nom de la version signée est différent de la référence.')
@@ -879,6 +896,7 @@ def clone_verified(url, tag, target, key=None, timeout=300):
         '-c', f'gpg.ssh.allowedSignersFile={SIGNERS}', 'verify-tag', ref)
     if git('-C', str(target), 'show', ref + ':VERSION').strip() != tag[1:]:
         raise RuntimeError('VERSION ne correspond pas à la version signée.')
+    if report: report('Signature et VERSION conformes : extraction du code vérifié')
     git('-C', str(target), 'checkout', '--detach', ref)
     return target
 
@@ -1008,7 +1026,7 @@ def restore_assistant(p, backup):
             subprocess.run(('restorecon', str(path)), check=False, env=ENV)
 
 
-def prepare_kit(name, url, tag, key):
+def prepare_kit(name, url, tag, key, report=None):
     """Télécharger un produit vérifié et préparer son kit AVANT toute suppression d'un autre kit."""
     p = PRODUCTS[name]
     kit = Path(p['kit'])
@@ -1016,7 +1034,8 @@ def prepare_kit(name, url, tag, key):
         work = Path(work)
         staged = work / 'kit'
         staged.mkdir(mode=0o755)
-        checkout = clone_verified(url, tag, staged / p['checkout'], key)
+        checkout = (clone_verified(url, tag, staged / p['checkout'], key, report=report) if report
+                    else clone_verified(url, tag, staged / p['checkout'], key))
         script = checkout / 'appliance/kit.sh'
         if not script.is_file() or script.is_symlink():
             raise RuntimeError('Cette version ne propose pas de kit compatible avec l’appliance.')
@@ -1030,7 +1049,11 @@ def prepare_kit(name, url, tag, key):
                 shutil.copy2(path, backup / str(index), follow_symlinks=False)
         old = work / 'ancien'
         try:
-            subprocess.run(('bash', str(script), str(offline), 'installer'), check=True, env=ENV, timeout=3600)
+            if report:
+                report('Construction du kit et installation des dépendances de préparation')
+                progress_command(('bash', str(script), str(offline), 'installer'), report, timeout=3600)
+            else:
+                subprocess.run(('bash', str(script), str(offline), 'installer'), check=True, env=ENV, timeout=3600)
             if not all(Path(f).exists() for f in p['files']):
                 raise RuntimeError('Kit incomplet : assistant ou service absent.')
             if kit.exists():
@@ -1044,12 +1067,14 @@ def prepare_kit(name, url, tag, key):
         # Le clone ne contient jamais la clé privée, qui reste sous /root/.ssh.
         subprocess.run(('restorecon', '-R', str(kit)), check=False, env=ENV)
         print(f'{name} {tag} : kit vérifié et préparé.', flush=True)
+        if report: report(f'{name} {tag} : kit vérifié et préparé')
 
 
 # This server is deliberately self-contained: the 0.6.0 OVA can execute this file
 # directly from a verified BASE_VM_ADMIN checkout, without any extra Python packages.
 DEPLOY_PORT = 9443
 DEPLOY_SECONDS = 1800
+MAX_DEPLOY_SECONDS = 10800  # 30 min inactivité, jusqu’à 3 h pour les tâches longues
 # Même alphabet et limite globale que les assistants ARP et ACM.
 CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 MAX_FAILURES = 20
@@ -1070,7 +1095,7 @@ def web_page(title, content):
             'box-sizing:border-box;padding:.65rem;max-width:100%;border:1px solid #aeb9c4;border-radius:6px}'
             'input:not([type=radio]):not([type=checkbox]){width:100%}button{background:#163b66;color:white;'
             'cursor:pointer}pre,code{overflow-wrap:anywhere;white-space:pre-wrap;background:#f0f3f6;padding:.6rem}'
-            'small{color:#53657a}a{color:#163b66}</style><main><small>AKRONYM · Déploiement</small>'
+            'small{color:#53657a}a{color:#163b66}pre{max-height:28rem;overflow:auto}progress{width:100%}</style><main><small>AKRONYM · Déploiement</small>'
             f'<h1>{escape(title)}</h1>{content}</main></html>')
 
 
@@ -1106,7 +1131,7 @@ def setup_handler(title, source, code, deadline, callback, result):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
-        def reply(self, status, content):
+        def reply(self, status, content, refresh=False):
             body = web_page(title, content).encode('utf-8')
             self.send_response(status)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -1115,17 +1140,20 @@ def setup_handler(title, source, code, deadline, callback, result):
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('X-Frame-Options', 'DENY')
+            if refresh:
+                self.send_header('Refresh', '2; url=/')
             self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header('Connection', 'close')
             self.end_headers()
             self.wfile.write(body)
             self.close_connection = True
         def valid(self):
-            return not result and time.monotonic() < deadline and source_allowed(source, self.client_address[0])
+            return not result and time.monotonic() < (deadline() if callable(deadline) else deadline) and source_allowed(source, self.client_address[0])
         def authenticated(self):
             match = re.search(r'(?:^|;\s*)akronym_assistant=([A-Za-z0-9_-]+)(?:;|$)', self.headers.get('Cookie', ''))
             return bool(session and match and hmac.compare_digest(session, match.group(1)))
         def render(self, form):
+            if hasattr(deadline, 'touch'): deadline.touch()
             csrf = csrf_token()
             try:
                 content, chosen = callback(form, csrf)
@@ -1134,7 +1162,7 @@ def setup_handler(title, source, code, deadline, callback, result):
                 return
             if chosen:
                 result.update(chosen)
-            self.reply(200, content)
+            self.reply(200, content, refresh=getattr(callback, 'refresh', False))
         def do_GET(self):
             if self.path != '/' or not self.valid():
                 self.reply(403, 'Accès interdit.')
@@ -1173,6 +1201,7 @@ def setup_handler(title, source, code, deadline, callback, result):
                     self.reply(403, login_page('Code incorrect.'))
                     return
                 session = secrets.token_urlsafe(32)
+                if hasattr(deadline, 'touch'): deadline.touch()
                 self.send_response(303)
                 self.send_header('Location', '/')
                 self.send_header('Cache-Control', 'no-store')
@@ -1215,7 +1244,8 @@ def serve_setup(title, callback):
         except ValueError:
             print('Adresse IPv4 ou sous-réseau invalide.')
     code = deployment_code()
-    deadline = time.monotonic() + DEPLOY_SECONDS
+    deadline = DeploymentWindow(callback)
+    if hasattr(callback, 'set_interface'): callback.set_interface(iface)
     result = {}
     with tempfile.TemporaryDirectory(prefix='akronym-deploy-', dir='/run') as work:
         cert, key = str(Path(work)/'cert.pem'), str(Path(work)/'key.pem')
@@ -1248,23 +1278,25 @@ def serve_setup(title, callback):
             raise RuntimeError('Règle de déploiement déjà présente ou pare-feu indisponible.')
         with Server((bind, DEPLOY_PORT), setup_handler(title, source, code, deadline, callback, result)) as server:
             server.timeout = 1
-            capture((*fw, f'--add-rich-rule={rule}', f'--timeout={DEPLOY_SECONDS}'))
+            capture((*fw, f'--add-rich-rule={rule}', f'--timeout={MAX_DEPLOY_SECONDS}'))
             try:
                 print(f'\nAssistant : https://{bind}:{DEPLOY_PORT}/ (source : {source or "toute IPv4 routable"})')
                 print(f'Certificat temporaire : vérifier son empreinte SHA-256 : {fingerprint}')
-                print(f'Code d’accès : {display_code(code)}\nDélai : 30 minutes. Ctrl+C pour annuler.', flush=True)
-                while not result and time.monotonic() < deadline:
+                print(f'Code d’accès : {display_code(code)}\nDélai : 30 minutes d’inactivité. Ctrl+C pour annuler.', flush=True)
+                while not result and time.monotonic() < deadline():
                     server.handle_request()
             finally:
                 subprocess.run((*fw, f'--remove-rich-rule={rule}'), env=ENV, capture_output=True, timeout=15)
     if not result:
-        raise RuntimeError('Déploiement annulé ou expiré. Aucun produit choisi.')
+        if getattr(callback, 'completed', lambda: False)():
+            return {'completed': True, 'product': 'AKROSOC'}
+        raise RuntimeError('Déploiement annulé ou expiré. Consulter le diagnostic si une préparation a commencé.')
     return result
 
 
 def catalogue_page(online, direct, hint=None):
     """Action callback: all decisions are authenticated and validated server-side."""
-    names = [name for name in PRODUCTS if online or (not direct and bundled(name))]
+    names = [name for name in PRODUCTS if online or (not direct and not PRODUCTS[name].get('web_install') and bundled(name))]
     tags = {}  # only tags returned by this wizard's authenticated repository check
     def callback(form, csrf):
         action = form.get('action', 'start')
@@ -1272,7 +1304,7 @@ def catalogue_page(online, direct, hint=None):
         if action == 'start':
             options = ''.join(f'<label><input type="radio" name="product" value="{name}" required'
                               + (' checked' if hint == name else '') + f'> {escape(PRODUCTS[name]["title"])}'
-                              + (' · kit embarqué disponible' if not direct and bundled(name) else ' · GitHub')
+                              + (' · kit embarqué disponible' if not direct and not PRODUCTS[name].get('web_install') and bundled(name) else ' · GitHub')
                               + '</label>' for name in names)
             if not options:
                 return '<p>Aucun produit installable. Vérifier Internet ou les signataires.</p>', None
@@ -1293,19 +1325,19 @@ def catalogue_page(online, direct, hint=None):
             options = ''
             if online:
                 options += web_form(csrf, field + '<label>Canal <select name="channel"><option value="stable">Stable</option><option value="beta">Bêta</option></select></label><button>Configurer GitHub</button>', 'key')
-            if not direct and bundled(name):
+            if not direct and not product.get('web_install') and bundled(name):
                 options += web_form(csrf, field + '<button>Utiliser le kit embarqué</button>', 'offline')
             return f'<h2>{escape(product["title"])}</h2>' + options + back, None
-        if action == 'offline' and not direct and bundled(name):
+        if action == 'offline' and not direct and not product.get('web_install') and bundled(name):
             return '<p>Confirmer l’installation du kit embarqué (aucune mise à jour GitHub).</p>' + web_form(csrf, field + '<button>Confirmer</button>', 'confirm-offline') + back, None
-        if action == 'confirm-offline' and not direct and bundled(name):
+        if action == 'confirm-offline' and not direct and not product.get('web_install') and bundled(name):
             return f'<p>{name} sélectionné. Poursuivre les étapes de stockage et de configuration sur la console locale.</p>', {'product': name}
         if not online or action not in ('key', 'test', 'confirm-online'):
             raise ValueError('GitHub indisponible ou étape invalide.')
         if action == 'confirm-online':
             if name not in tags:
                 raise ValueError('Tester l’accès au dépôt avant confirmation.')
-            return f'<p>{name} {escape(tags[name])} sélectionné. Téléchargement et préparation sur la VM ; consulter la console locale. Aucun disque ne sera préparé avant vérification du kit.</p>', {'product': name, 'tag': tags[name]}
+            return f'<p>{name} {escape(tags[name])} sélectionné. Préparation du kit signé.</p>', {'product': name, 'tag': tags[name]}
         repository = product['repository']
         url = f'git@github.com:AKRONYM-DEV/{repository}.git'
         key, public = deploy_key(name)
@@ -1325,28 +1357,300 @@ def catalogue_page(online, direct, hint=None):
                 tag = latest_tag(url, key=key, beta=channel == 'beta')
                 if 'minimum_tag' in product and version_key(tag) < version_key(product['minimum_tag']):
                     return f'<p>La release {escape(tag)} est trop ancienne : kit compatible à partir de {escape(product["minimum_tag"])}.</p>' + key_page, None
-            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
-                return '<p>Accès impossible ou aucune release compatible. Vérifier la clé et le canal.</p>' + key_page, None
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+                return '<p>Accès impossible ou aucune release compatible. Vérifier la clé et le canal.</p>' + f'<pre>{escape(diagnostic(exc))}</pre>' + key_page, None
             tags[name] = tag
             return f'<p>Version proposée : <strong>{escape(tag)}</strong>. La signature sera vérifiée avant tout lancement de code.</p>' + web_form(csrf, field + '<button>Télécharger et confirmer</button>', 'confirm-online') + back, None
         raise ValueError('Étape invalide.')
     return callback
 
 
-def choose_web(online, direct, hint=None):
-    while True:
-        chosen = serve_setup('Choisir un produit', catalogue_page(online, direct, hint))
-        name = chosen['product']
-        if 'tag' not in chosen:
-            if direct or not bundled(name):
-                raise RuntimeError('Une release vérifiée est obligatoire.')
-            return name
+def diagnostic(text):
+    """Only bounded, printable command diagnostics; never show credential-bearing lines."""
+    text = ''.join(c if c.isprintable() else ' ' for c in str(text))[:1600]
+    if re.search(r'-----BEGIN .*PRIVATE KEY-----|-----END .*PRIVATE KEY-----|authorization:|(?:password|passwd|token|secret)\s*[:=]', text, re.I):
+        return '[information sensible masquée]'
+    return re.sub(r'(https?://)[^/@\s]+@', r'\1[masqué]@', text)
+
+
+def progress_command(argv, report, *, timeout=3600, input_data=None, sensitive=()):
+    """Run trusted, verified installer commands; stream bounded diagnostics; never pass secrets in argv.
+
+    If the command receives a password, only allow explicit stage markers from the signed installer.
+    Raw output is never sent to the browser or written to a log file by this helper.
+    """
+    expose = input_data is None
+    with subprocess.Popen(argv, env=ENV, stdin=subprocess.PIPE if not expose else subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
+                          start_new_session=True) as proc:
+        def drain():
+            for line in iter(lambda: proc.stdout.readline(4096), ''):
+                if not expose:
+                    # No arbitrary output from commands handling secrets, even if a dependency echoes stdin.
+                    if not line.startswith('AKROSOC_STEP: '):
+                        continue
+                    line = line[len('AKROSOC_STEP: '):]
+                    if line.strip() not in ('Dépendances Rocky', 'Compte de service et fichiers',
+                                            'Environnement Python et dépendances', 'Certificat HTTPS',
+                                            'Initialisation de la base et de l’administrateur', 'Démarrage du service'):
+                        continue
+                for secret in sensitive:
+                    if secret: line = line.replace(secret, '[masqué]')
+                if line.strip(): report(diagnostic(line.strip()))
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()
         try:
+            if not expose:
+                try:
+                    proc.stdin.write(input_data)
+                except BrokenPipeError:
+                    pass
+                finally:
+                    try: proc.stdin.close()
+                    except BrokenPipeError: pass
+            proc.wait(timeout=timeout)
+        except BaseException:
+            try: os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+            proc.wait()
+            raise
+        finally:
+            reader.join(timeout=3)
+            if reader.is_alive():
+                # A child must not keep the pipe open after the verified command terminates.
+                try: os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+                reader.join(timeout=3)
+        if proc.returncode:
+            raise RuntimeError(f'Échec de {Path(argv[0]).name} (code {proc.returncode}). Consulter la dernière étape ci-dessus.')
+
+
+class DeploymentWindow:
+    def __init__(self, callback):
+        now = time.monotonic()
+        self.callback = callback
+        self.limit = now + MAX_DEPLOY_SECONDS
+        self.idle = now + DEPLOY_SECONDS
+
+    def touch(self):
+        self.idle = min(self.limit, time.monotonic() + DEPLOY_SECONDS)
+
+    def __call__(self):
+        if getattr(self.callback, 'active', lambda: False)():
+            self.touch()
+            # Never interrupt an installation midway; command timeouts bound the operation.
+            return max(self.idle, time.monotonic() + 2)
+        return self.idle
+
+
+class DeploymentJob:
+    def __init__(self, task):
+        self.lock = threading.Lock()
+        self.state = 'running'
+        self.events = deque(maxlen=150)
+        self.error = ''
+        self.started = time.monotonic()
+        self.thread = threading.Thread(target=self.execute, args=(task,), daemon=False)
+        self.thread.start()
+
+    def report(self, text):
+        with self.lock:
+            self.events.append(diagnostic(text))
+
+    def execute(self, task):
+        try:
+            task(self.report)
+        except (Exception, SystemExit) as exc:
+            with self.lock:
+                if isinstance(exc, subprocess.TimeoutExpired):
+                    self.error = f'Délai maximal dépassé ({exc.timeout} secondes). Consulter la dernière étape.'
+                elif isinstance(exc, subprocess.CalledProcessError):
+                    self.error = f'Commande en échec (code {exc.returncode}). Consulter la dernière étape.'
+                else:
+                    self.error = diagnostic(str(exc)) if isinstance(exc, (ValueError, RuntimeError, OSError)) else f'{type(exc).__name__} : opération interrompue.'
+                self.state = 'error'
+        else:
+            with self.lock: self.state = 'success'
+
+    def snapshot(self):
+        with self.lock:
+            return self.state, list(self.events), self.error
+
+    def active(self):
+        return self.snapshot()[0] == 'running'
+
+    def page(self, title):
+        state, events, error = self.snapshot()
+        elapsed = int(time.monotonic() - self.started)
+        status = {'running': 'En cours', 'success': 'Terminé', 'error': 'Échec'}[state]
+        content = f'<h2>{escape(title)}</h2><p><strong>{status}</strong> · {elapsed//60} min {elapsed%60} s</p>'
+        if state == 'running': content += '<progress aria-label="Installation en cours"></progress><p>Actualisation automatique. <a href="/">Actualiser</a></p>'
+        if error: content += f'<p role="alert"><strong>{escape(error)}</strong></p>'
+        content += '<pre aria-label="Journal de déploiement">' + escape('\n'.join(events)) + '</pre>'
+        return content, state
+
+
+class ProductDeployment:
+    """Adapter contract: validated product configuration, installation job, final result."""
+    def __init__(self, adapter, prepare=None):
+        self.adapter = adapter
+        self.prepare = prepare
+        self.form = adapter['callback_factory'](web_form, escape)
+        self.job = None
+        self.refresh = False
+        self.iface = None
+        self.fqdn = None
+
+    def set_interface(self, iface): self.iface = iface
+    def active(self): return bool(self.job and self.job.active())
+    def completed(self): return bool(self.job and self.job.snapshot()[0] == 'success')
+
+    def __call__(self, values, csrf):
+        self.refresh = False
+        action = values.get('action')
+        if self.job:
+            content, state = self.job.page('Installation AkroSOC')
+            if state == 'running':
+                self.refresh = True
+                return content, None
+            if state == 'success':
+                if action == 'finish-install':
+                    return content + '<p>Assistant terminé.</p>', {'completed': True, 'product': 'AKROSOC'}
+                link = f'https://{escape(self.fqdn)}:8443/'
+                return content + f'<p>AkroSOC installé : <a href="{link}" rel="noopener noreferrer">{link}</a></p>' + web_form(csrf, '<button>Terminer</button>', 'finish-install'), None
+            # Only retry when the product reports that no application installation exists.
+            if self.adapter['can_retry']():
+                if action == 'retry-install':
+                    self.job = None
+                    return self.form({}, csrf)
+                content += web_form(csrf, '<button>Reprendre la configuration</button>', 'retry-install')
+            else:
+                content += '<p>Installation partielle détectée. Aucune réinstallation ni suppression automatique ; conserver ce diagnostic.</p>'
+            return content, None
+        if not self.adapter['can_retry']():
+            return '<p role="alert">Installation partielle ou existante détectée. Aucune réinstallation automatique.</p>', None
+        content, cfg = self.form(values, csrf)
+        if not cfg:
+            return content, None
+        self.fqdn = cfg['fqdn']
+        def task(report):
+            try:
+                if not self.adapter['can_retry'](): raise RuntimeError('Installation existante ou partielle détectée.')
+                if self.prepare: self.prepare(report)
+                self.adapter['install_config'](cfg, globals(), self.iface, report)
+            finally:
+                cfg.clear()
+        self.job = DeploymentJob(task)
+        content, state = self.job.page('Installation AkroSOC')
+        self.refresh = True  # always poll once, even if the worker has already finished
+        return content, None
+
+
+def product_setup(adapter, prepare=None):
+    return ProductDeployment(adapter, prepare)
+
+
+class CatalogueDeployment:
+    def __init__(self, online, direct, hint=None):
+        self.catalogue = catalogue_page(online, direct, hint)
+        self.direct = direct
+        self.job = None
+        self.selected = None
+        self.product_flow = None
+        self.refresh = False
+        self.iface = None
+
+    def set_interface(self, iface): self.iface = iface
+    def active(self):
+        return self.product_flow.active() if self.product_flow else bool(self.job and self.job.active())
+    def completed(self): return bool(self.product_flow and self.product_flow.completed())
+
+    def start_kit(self):
+        name, tag = self.selected['product'], self.selected['tag']
+        def task(report):
+            report(f'Préparation de {name} {tag}')
             key, _ = deploy_key(name)
-            prepare_kit(name, f'git@github.com:AKRONYM-DEV/{PRODUCTS[name]["repository"]}.git', chosen['tag'], key)
-            return name
-        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
-            print(f'Kit non préparé : {exc}. Retour à l’assistant avec un nouveau code.', flush=True)
+            prepare_kit(name, f'git@github.com:AKRONYM-DEV/{PRODUCTS[name]["repository"]}.git', tag, key, report=report)
+        self.job = DeploymentJob(task)
+
+    def prepare_product(self, report):
+        if DONE.exists():
+            if DONE.read_text().strip() != 'AKROSOC': raise RuntimeError('Un autre produit est déjà choisi.')
+            return  # retry only if adapter has no application installation yet
+        if self.direct:
+            try:
+                pwd.getpwnam(PRODUCTS['AKROSOC']['account'])
+            except KeyError:
+                pass
+            else:
+                raise RuntimeError('Compte déjà présent sur cette Rocky ; aucune modification.')
+        report('Préparation du compte de VM et du service de reprise')
+        install_web_helper()
+        apply('AKROSOC', None, direct=self.direct, launch=False, report=report)
+
+    def __call__(self, form, csrf):
+        self.refresh = False
+        action = form.get('action')
+        if self.product_flow:
+            content, chosen = self.product_flow(form, csrf)
+            self.refresh = self.product_flow.refresh
+            return content, chosen
+        if not self.job:
+            content, chosen = self.catalogue(form, csrf)
+            if not chosen or 'tag' not in chosen:
+                return content, chosen
+            self.selected = chosen
+            self.start_kit()
+        content, state = self.job.page('Téléchargement et préparation du kit')
+        if state == 'running':
+            self.refresh = True
+            return content, None
+        if state == 'error':
+            if action == 'retry-kit':
+                self.start_kit()
+                content, state = self.job.page('Téléchargement et préparation du kit')
+                self.refresh = True
+                return content, None
+            if action == 'back-kit':
+                self.job = None; self.selected = None
+                return self.catalogue({}, csrf)
+            return content + web_form(csrf, '<button>Réessayer</button>', 'retry-kit') + web_form(csrf, '<button>Retour au catalogue</button>', 'back-kit'), None
+        name = self.selected['product']
+        if PRODUCTS[name].get('web_install'):
+            if action == 'configure-product':
+                p = PRODUCTS[name]
+                path = Path(p['kit']) / p['checkout'] / 'appliance/premier-demarrage.py'
+                try:
+                    if not path.is_file() or path.is_symlink():
+                        raise RuntimeError('Assistant web produit absent ou non sûr.')
+                    adapter = runpy.run_path(str(path))
+                    if not all(callable(adapter.get(key)) for key in ('callback_factory', 'install_config', 'can_retry')):
+                        raise RuntimeError('Assistant web produit incompatible.')
+                except (OSError, RuntimeError, ValueError, SyntaxError) as exc:
+                    return content + f'<p role="alert">{escape(diagnostic(exc))}</p>' + web_form(csrf, '<button>Retour au catalogue</button>', 'back-kit'), None
+                self.product_flow = product_setup(adapter, self.prepare_product)
+                self.product_flow.set_interface(self.iface)
+                return self.product_flow({}, csrf)
+            if action == 'back-kit':
+                self.job = None; self.selected = None
+                return self.catalogue({}, csrf)
+            return content + web_form(csrf, '<button>Configurer AkroSOC</button>', 'configure-product') + web_form(csrf, '<button>Retour au catalogue</button>', 'back-kit'), None
+        if action == 'back-kit':
+            self.job = None; self.selected = None
+            return self.catalogue({}, csrf)
+        if action == 'continue-kit':
+            return content + '<p>Reprendre la configuration réseau et stockage sur la console locale.</p>', {'product': name}
+        return content + web_form(csrf, '<button>Continuer vers le stockage et la configuration du produit</button>', 'continue-kit') + web_form(csrf, '<button>Retour au catalogue</button>', 'back-kit'), None
+
+
+def choose_web(online, direct, hint=None):
+    chosen = serve_setup('Choisir un produit', CatalogueDeployment(online, direct, hint))
+    if chosen.get('completed'):
+        return None
+    name = chosen['product']
+    if not bundled(name):
+        raise RuntimeError('Kit non disponible.')
+    return name
 
 
 def install_web_helper():
@@ -1414,6 +1718,10 @@ def main(argv):
     # Old OVFs and --produit can only preselect a radio button; never bypass browser confirmation.
     hint = args.produit.upper() if args.produit else ovf_role(xml)
     product = choose_web(online, direct, hint)
+    if product is None:
+        if not direct:
+            subprocess.run(('systemctl', '--no-block', 'start', 'getty@tty1.service'), env=ENV, check=False)
+        return 0  # installation achevée dans la session web commune
     if direct:
         try:
             pwd.getpwnam(PRODUCTS[product]['account'])

@@ -96,19 +96,20 @@ recommandé pour ARP et requis pour ACM en déverrouillage automatique. ESXi seu
 2. **Choix du produit dans le navigateur** : ouvrir l’adresse `https://IP_VM:9443/` affichée en console, vérifier
    l’empreinte du certificat temporaire, saisir le code court `XXXX-XXXX`, comme dans ARP/ACM (majuscules ou minuscules, tiret facultatif).
    Une session HTTPS protégée évite de ressaisir le code ; 20 tentatives au maximum. Filtre IPv4/CIDR administrateur facultatif ;
-   expiration à 30 minutes. Choisir ARP, ACM, AkroSOC ou un futur produit du catalogue signé. Un ancien `vm.role`
+   expiration à 30 minutes d’inactivité (jusqu’à trois heures pour les tâches longues). Choisir ARP, ACM, AkroSOC ou un futur produit du catalogue signé. Un ancien `vm.role`
    ou `--produit` ne fait que présélectionner : confirmation web obligatoire.
 3. **Clé GitHub par VM** : choisir GitHub et le canal, copier la clé publique affichée et la déclarer dans
    **Settings > Deploy keys > Add deploy key**, sans Allow write access. Tester l’accès dans le navigateur.
    La clé privée reste dans `/root/.ssh/` (`arp_deploy`, `acm_deploy`, `akrosoc_deploy`).
 4. **Préparation du kit** : confirmer la version proposée. La signature et VERSION sont vérifiées avant
-   exécution du kit ; en cas d’échec, nouveau code et retour à l’assistant. Aucun formatage ni nettoyage
+   exécution du kit ; suivi automatique et diagnostic dans le navigateur, bouton Réessayer sans nouveau code. Aucun formatage ni nettoyage
    avant que le kit soit prêt. ARP/ACM peuvent aussi utiliser leur kit embarqué, sur confirmation.
 5. **ARP/ACM** : poursuivre sur console locale pour la préparation ou restauration du disque, puis dans
    l’assistant du produit (voir son `docs/appliance-ova.md`). Les protections existantes sont conservées.
-   **AkroSOC** : aucun disque supplémentaire modifié ; attendre le second code HTTPS affiché sur la console,
-   puis saisir le FQDN, les deux mots de passe et les IPv4/CIDR d’administration et des collecteurs ARP.
-   AkroSOC nécessite une release signée 0.2.0+ et l’accès aux dépôts Rocky/PyPI ; il sera accessible sur 8443.
+   **AkroSOC** : aucun disque supplémentaire modifié ; poursuivre dans la même session web,
+   saisir le FQDN, les deux mots de passe et les IPv4/CIDR d’administration et des collecteurs ARP.
+   Suivi des étapes et erreurs dans le navigateur ; aucun écrasement d’installation partielle.
+   AkroSOC nécessite une release signée 0.2.1+ et l’accès aux dépôts Rocky/PyPI ; il sera accessible sur 8443.
    La restauration complète et les mises à jour intégrées d’AkroSOC restent à développer.
 
 
@@ -265,3 +266,21 @@ de sauvegarde, son service, le chemin de son assistant (`assistant`) et ses fich
 activé, comme ARP/ACM. Il doit utiliser la même clé de déploiement pour ses propres mises à jour et vérifier
 les dépendances téléchargées. Publier des tags signés compatibles du produit et une nouvelle release stable
 signée du socle. Le nouveau produit apparaît alors dans le navigateur des OVA compatibles non encore initialisées.
+
+### Publication simplifiée des tags signés (poste AKRONYM)
+
+La même clé privée de signature SSH correspond à la clé publique embarquée en OVA, quel que soit le produit
+ou la version. Chaque signature est néanmoins calculée sur le nouveau tag/commit : elle ne peut être réutilisée
+sur un autre code. La clé privée ne doit jamais être envoyée aux VM ni ajoutée à GitHub.
+
+Depuis un clone local de BASE_VM_ADMIN 0.7.2 ou ultérieur, utiliser :
+
+```bash
+bash BASE_VM_ADMIN/appliance/publier-tag.sh AKROSOC v0.2.1 COMMIT_DE_FUSION /home/julnath/.ssh/akronym-release-signing
+```
+
+L'outil récupère le commit, contrôle VERSION, signe le tag, vérifie sa signature et le pousse vers `origin`
+avec les droits GitHub du poste de publication. Créer ensuite la release à partir du tag existant dans GitHub.
+Un tag léger déjà publié sur le même commit peut être corrigé explicitement avec `--replace-lightweight` ;
+les tags distants annotés ou sur un autre commit ne sont jamais écrasés. Les paramètres Git d’identité doivent
+être configurés sur le poste de publication. Les clés de déploiement des VM restent strictement en lecture seule.

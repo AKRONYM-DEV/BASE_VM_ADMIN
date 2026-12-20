@@ -682,6 +682,7 @@ class Online(unittest.TestCase):
             git('commit', '-qm', 'version')
             git('tag', '-s', '-m', 'release', 'v0.6.1')
             git('tag', '-a', '-m', 'unsigned', 'v0.6.2')
+            git('tag', 'v0.6.4')
             # Même signature sur un autre nom de ref : refus.
             git('update-ref', 'refs/tags/v9.0.0', git('rev-parse', 'refs/tags/v0.6.1').stdout.strip())
             git('config', 'user.signingkey', str(other))
@@ -693,7 +694,7 @@ class Online(unittest.TestCase):
             with patch.object(self.choice, 'SIGNERS', signer), patch.object(self.choice, 'git_env', side_effect=env):
                 verified = self.choice.clone_verified(repo.as_uri(), 'v0.6.1', root / 'valid')
                 self.assertEqual((verified / 'catalogue').read_text(), 'catalogue signé')
-                for i, tag in enumerate(('v0.6.2', 'v0.6.3', 'v9.0.0')):
+                for i, tag in enumerate(('v0.6.2', 'v0.6.3', 'v0.6.4', 'v9.0.0')):
                     target = root / f'invalid{i}'
                     with self.assertRaises(RuntimeError, msg=tag):
                         self.choice.clone_verified(repo.as_uri(), tag, target)
@@ -857,13 +858,131 @@ class Online(unittest.TestCase):
                 finally:
                     server.shutdown();th.join()
 
-    def test_web_retry_after_failed_kit_never_falls_back_automatically(self):
-        with patch.object(self.choice, 'serve_setup', side_effect=[{'product':'ARP','tag':'v1.0.0'}, RuntimeError('cancel')]) as web, \
+    def test_web_retry_after_failed_kit_keeps_session(self):
+        import threading
+        import http.client
+        from urllib.parse import urlencode
+        first = threading.Event()
+        def catalogue(form, csrf):
+            if form.get('action') == 'confirm-online':
+                return '', {'product':'ARP','tag':'v1.0.0'}
+            return self.choice.web_form(csrf, '<button>Confirmer</button>', 'confirm-online'), None
+        def fail_then_succeed(*args, report):
+            report('Vérification du tag signé')
+            if not first.is_set():
+                first.wait(3)
+                raise RuntimeError('signature invalide')
+            report('Kit vérifié')
+        result = {}
+        with patch.object(self.choice, 'catalogue_page', return_value=catalogue), \
                 patch.object(self.choice, 'deploy_key', return_value=(Path('/tmp/key'), 'public')), \
-                patch.object(self.choice, 'prepare_kit', side_effect=RuntimeError('signature invalide')):
-            with self.assertRaises(RuntimeError):
-                self.choice.choose_web(True, False)
-            self.assertEqual(web.call_count, 2)
+                patch.object(self.choice, 'prepare_kit', side_effect=fail_then_succeed) as prepare:
+            flow = self.choice.CatalogueDeployment(True, False)
+            handler = self.choice.setup_handler('Catalogue', None, 'ABCD2345', time.monotonic()+60, flow, result)
+            with self.choice.HTTPServer(('127.0.0.1', 0), handler) as server:
+                th = threading.Thread(target=server.serve_forever, daemon=True); th.start()
+                try:
+                    def request(form=None, path='/', cookie=''):
+                        conn = http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=3)
+                        headers = {'Cookie':cookie} if cookie else {}
+                        if form is None: conn.request('GET',path,headers=headers)
+                        else:
+                            headers['Content-Type']='application/x-www-form-urlencoded'
+                            conn.request('POST',path,urlencode(form),headers)
+                        response=conn.getresponse(); out=(response.status,response.read().decode(),dict(response.getheaders()));conn.close();return out
+                    status, _, headers = request({'code':'ABCD-2345'}, '/code'); self.assertEqual(status,303)
+                    cookie = headers['Set-Cookie'].split(';')[0]
+                    _, body, _ = request(cookie=cookie)
+                    csrf = re.search(r'name="csrf" value="([0-9a-f]{64})"',body).group(1)
+                    status, body, headers = request({'csrf':csrf,'action':'confirm-online'},cookie=cookie)
+                    self.assertIn('En cours',body); self.assertIn('Refresh',headers); self.assertFalse(result)
+                    # Double submission does not start a second job.
+                    request({'csrf':csrf,'action':'confirm-online'},cookie=cookie)
+                    self.assertEqual(prepare.call_count,1)
+                    first.set(); flow.job.thread.join(3)
+                    _, body, _ = request(cookie=cookie)
+                    self.assertIn('signature invalide',body); self.assertIn('Réessayer',body); self.assertFalse(result)
+                    request({'csrf':csrf,'action':'retry-kit'},cookie=cookie); flow.job.thread.join(3)
+                    _, body, _ = request(cookie=cookie); self.assertIn('Kit vérifié',body)
+                    self.assertIn('Continuer',body); self.assertFalse(result)
+                    request({'csrf':csrf,'action':'continue-kit'},cookie=cookie)
+                    self.assertEqual(result, {'product':'ARP'}); self.assertEqual(prepare.call_count,2)
+                finally:
+                    first.set(); server.shutdown(); th.join()
+
+    def test_akrosoc_configuration_and_installation_same_flow(self):
+        from unittest.mock import Mock
+        prepare=Mock()
+        def form(values, csrf):
+            if values.get('action')=='install': return '', {'fqdn':'soc.example.fr','app_password':'secret-test-password'}
+            return 'Formulaire',None
+        def installer(cfg, shared, iface, report):
+            self.assertEqual(iface,'eth0'); self.assertEqual(cfg['fqdn'],'soc.example.fr')
+            report('Installation testée')
+        adapter={'callback_factory':lambda *_:form,'install_config':Mock(side_effect=installer),'can_retry':lambda:True}
+        with patch.object(self.choice,'catalogue_page',return_value=lambda *_:('',{'product':'AKROSOC','tag':'v0.2.1'})), \
+                patch.object(self.choice,'deploy_key',return_value=(Path('/tmp/key'),'public')), \
+                patch.object(self.choice,'prepare_kit'), patch.object(self.choice.runpy,'run_path',return_value=adapter), \
+                patch.object(self.choice.Path,'is_file',return_value=True), patch.object(self.choice.Path,'is_symlink',return_value=False), \
+                patch.object(self.choice.CatalogueDeployment,'prepare_product',prepare):
+            flow=self.choice.CatalogueDeployment(True,False);flow.set_interface('eth0')
+            _, result=flow({'action':'confirm-online'},'csrf');self.assertIsNone(result)
+            flow.job.thread.join(3)
+            body,result=flow({'action':'configure-product'},'csrf');self.assertEqual(body,'Formulaire');self.assertIsNone(result)
+            _,result=flow({'action':'install'},'csrf');self.assertIsNone(result)
+            flow.product_flow.job.thread.join(3)
+            body,result=flow({},'csrf');self.assertIn('https://soc.example.fr:8443/',body);self.assertIsNone(result)
+            self.assertNotIn('secret-test-password',body)
+            body,result=flow({'action':'finish-install'},'csrf');self.assertEqual(result,{'completed':True,'product':'AKROSOC'})
+            self.assertTrue(flow.completed());prepare.assert_called_once();adapter['install_config'].assert_called_once()
+
+    def test_partial_installation_is_not_retried(self):
+        from unittest.mock import Mock
+        retry = Mock(side_effect=[True,True,False,False])
+        def install(*_): raise RuntimeError('Dépendance indisponible')
+        adapter={'callback_factory':lambda *_:lambda *_:('',{'fqdn':'soc.example.fr'}),'can_retry':retry,'install_config':install}
+        flow=self.choice.product_setup(adapter);flow.set_interface('eth0')
+        flow({'action':'install'},'csrf');flow.job.thread.join(3)
+        body, result=flow({'action':'retry-install'},'csrf')
+        self.assertIn('Dépendance indisponible',body);self.assertIn('Aucune réinstallation',body);self.assertIsNone(result)
+        self.assertEqual(flow.job.snapshot()[0],'error')
+
+    def test_progress_command_excludes_secret_output(self):
+        import sys
+        events=[]
+        script='import sys; s=sys.stdin.read(); print(s); print("AKROSOC_STEP: Dépendances Rocky"); print("AKROSOC_STEP: "+s)'
+        self.choice.progress_command((sys.executable,'-c',script),events.append,input_data='secret-password-abc\n',sensitive=('secret-password-abc',),timeout=10)
+        self.assertEqual(events,['Dépendances Rocky'])
+        with self.assertRaises(RuntimeError):
+            self.choice.progress_command((sys.executable,'-c','print("error text"); raise SystemExit(4)'),events.append,timeout=10)
+        self.assertIn('error text',events)
+
+    def test_deployment_window_keeps_running_job_alive(self):
+        from unittest.mock import Mock
+        callback=Mock();callback.active.return_value=False
+        with patch.object(self.choice.time,'monotonic',return_value=100):
+            window=self.choice.DeploymentWindow(callback)
+        with patch.object(self.choice.time,'monotonic',return_value=2000):
+            self.assertLess(window(),2000)
+            callback.active.return_value=True;self.assertGreater(window(),2000)
+            callback.active.return_value=False;self.assertGreater(window(),2000)
+
+    def test_publish_signed_tag_without_overwriting_other_ref(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);remote=root/'remote.git';repo=root/'repo';key=root/'signing'
+            subprocess.run(('git','init','--bare','-q',str(remote)),check=True)
+            subprocess.run(('git','init','-q','-b','main',str(repo)),check=True)
+            subprocess.run(('ssh-keygen','-q','-t','ed25519','-N','','-f',str(key)),check=True)
+            def git(*args): return subprocess.check_output(('git','-C',str(repo),*args),text=True).strip()
+            git('config','user.name','Test');git('config','user.email','test@example.invalid')
+            (repo/'VERSION').write_text('0.7.2\n');git('add','VERSION');git('commit','-qm','release');commit=git('rev-parse','HEAD')
+            git('remote','add','origin',str(remote));git('push','-q','origin','main');git('tag','v0.7.2');git('push','-q','origin','v0.7.2')
+            script=str(APPLIANCE/'publier-tag.sh')
+            cmd=('bash',script,str(repo),'v0.7.2',commit,str(key))
+            self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
+            subprocess.run((*cmd,'--replace-lightweight'),check=True,capture_output=True)
+            self.assertEqual(git('cat-file','-t','refs/tags/v0.7.2'),'tag')
+            self.assertNotEqual(subprocess.run((*cmd,'--replace-lightweight'),capture_output=True).returncode,0)
 
     def test_private_deploy_key_reused(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -954,13 +1073,13 @@ class Online(unittest.TestCase):
             p = Path(folder)
             with patch.object(self.choice, 'CONFIG', p), patch.object(self.choice, 'KNOWN_HOSTS', p/'known_hosts'), \
                     patch.object(self.choice, 'deploy_key', return_value=(p/'key', 'ssh-ed25519 test')), \
-                    patch.object(self.choice, 'latest_tag', return_value='v0.2.0') as latest:
+                    patch.object(self.choice, 'latest_tag', return_value='v0.2.1') as latest:
                 page = self.choice.catalogue_page(True, False)
                 _, chosen = page({'action':'test','product':'AKROSOC','channel':'stable'}, 'code')
                 self.assertIsNone(chosen)
                 latest.assert_called_once_with('git@github.com:AKRONYM-DEV/AKROSOC.git', key=p/'key', beta=False)
                 _, chosen = page({'action':'confirm-online','product':'AKROSOC'}, 'code')
-                self.assertEqual(chosen, {'product':'AKROSOC','tag':'v0.2.0'})
+                self.assertEqual(chosen, {'product':'AKROSOC','tag':'v0.2.1'})
 
 
 if __name__ == '__main__':
