@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.7.5
+
+- Mode pilote explicite dans le catalogue HTTPS et API commune de politique de signature. Socle public toujours signé ; uniquement les dépôts privés AKRONYM via SSH épinglé, tags sans signature autorisés en pilote ; signatures invalides toujours refusées.
+- Récupération explicite de la référence du tag et contrôle du commit/VERSION avant extraction.
+
 ## 0.7.4
 
 - Interface commune : CSS et logo repris à l’identique d’ARP 0.30.2 (charte ACM), rendu partagé
