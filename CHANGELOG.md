@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.7.4
+
+- Interface commune : CSS et logo repris à l’identique d’ARP 0.30.2 (charte ACM), rendu partagé
+  du bandeau, de la navigation, du pied de page, de la connexion et de la grille Administration.
+- Catalogue ordonné des menus transverses : liens vers les fonctions réellement disponibles ;
+  capacités non intégrées signalées sans action fictive.
+
 ## 0.7.3
 
 - Bibliothèque commune de validation et description HTTPS : certificat PEM, chaîne, clé privée, FQDN et validité.

@@ -1,0 +1,10 @@
+/* Options communes sans modifier la charte ARP. */
+.tile.unavailable { cursor: default; }
+.tile.unavailable strong, .tile.unavailable .muted { color: var(--muted); }
+.tile.unavailable:hover { border-color: var(--line); }
+@media (max-width: 650px) {
+  .topbar-inner { flex-wrap: wrap; gap: 10px; padding: 10px 0; }
+  .account { margin-left: auto; }
+  .app-tabs a { padding: 7px 10px; }
+  .tiles { grid-template-columns: minmax(0, 1fr); }
+}
