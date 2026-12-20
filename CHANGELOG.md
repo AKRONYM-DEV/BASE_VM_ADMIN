@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.7.3
+
+- Bibliothèque commune de validation et description HTTPS : certificat PEM, chaîne, clé privée, FQDN et validité.
+
 ## 0.7.2
 
 - Préparation des kits GitHub en arrière-plan, statut/diagnostic et journal borné dans la session HTTPS,
