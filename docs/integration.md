@@ -127,8 +127,8 @@ html = common_ui.product_admin_tiles("AKROSOC")
 | Entrée/capacité | ARP | ACM | AkroSOC |
 |---|---|---|---|
 | HTTPS, SSH, DNS, Cortex, alertes, sauvegardes, sécurité, support, mises à jour, comptes, historique | Oui | Oui | Oui |
-| Configuration réseau | Oui | Oui | Lecture seule |
-| Accès HTTPS, SSO, journal SSO | Oui | Oui | Non raccordés |
+| Configuration réseau | Oui | Oui | Oui (autonome) |
+| Accès HTTPS, SSO, journal SSO | Oui | Oui | Oui |
 | Contrôle de l'installation | Oui | Non raccordé | Oui |
 | Certificats depuis ACM | Oui | Non applicable | Oui |
 | EDL, connecteur de collecte AkroSOC | Oui | Non applicable | Non applicable |
@@ -172,3 +172,17 @@ Les vues historiques de certains modules ARP/ACM conservent leurs formulaires et
 contrats propres, notamment sauvegardes/format, notifications, réseau éditable, HA, gestion
 de comptes et PKI. On ne remplace pas un mécanisme historisé en production par un autre
 simplement pour uniformiser le menu. Leur migration doit conserver les capacités et formats.
+
+
+### Profil autonome (0.7.7)
+
+Les trois nouveaux modules `appliance_identity`, `appliance_access` et
+`appliance_network` s'ajoutent aux moteurs historiques, sans migration des produits
+ARP/ACM. Le premier fournit TOTP et anti-rejeu ; le second applique uniquement une
+table nftables désignée par le profil (ne supprime pas les règles du pare-feu tiers).
+Le dernier conserve un instantané root du profil NetworkManager et du fichier Chrony,
+avec confirmation explicite et surveillance systemd périodique pour rétablir les
+réglages à expiration. Les formulaires associés sont dans `admin_pages.py`.
+Le profil AkroSOC raccorde toutes ses 17 entrées ; historique des paramètres non secrets
+et audit, restauration globale par sauvegarde chiffrée. Les tests réseau réels restent
+à exécuter sur une VM Rocky Linux.

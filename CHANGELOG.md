@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.7.7
+
+- Complète le profil AkroSOC (17 entrées applicables) : SSO, journal SSO, accès HTTPS, réseau modifiable, comptes nominatifs et MFA TOTP.
+- Moteurs autonomes mutualisés : validation TOTP et anti-rejeu, politique HTTPS nftables isolée et persistante, NetworkManager avec instantané et confirmation/retour arrière, nouveaux formulaires communs.
+- Les adaptateurs gardent la persistance et la confirmation de l'identité ; les profils et les formats d'ARP/ACM restent inchangés.
+
 ## 0.7.6
 
 - Catalogue d’administration unique : 25 entrées, profils ARP/ACM/AkroSOC, rôle lecteur ARP, cluster ACM, fonctions non raccordées masquées.
