@@ -700,6 +700,29 @@ class Online(unittest.TestCase):
                         self.choice.clone_verified(repo.as_uri(), tag, target)
                     self.assertFalse((target / 'catalogue').exists(), tag)
 
+    def test_pilot_never_applies_to_the_public_base_or_acm_stable(self):
+        for url in (self.choice.BASE_URL, 'git@github.com:AKRONYM-DEV/ACM.git',
+                    'git@github.com:OTHER/REVERSE-PROXY.git'):
+            with patch.object(self.choice, 'git') as git:
+                with self.assertRaises(RuntimeError):
+                    self.choice.clone_verified(url, 'v1.0.0', Path('/unused'), key=Path('/key'), pilot=True)
+                git.assert_not_called()
+
+    def test_pilot_confirmation_in_catalogue(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            with patch.object(self.choice, 'CONFIG', p), patch.object(self.choice, 'KNOWN_HOSTS', p/'known_hosts'), \
+                    patch.object(self.choice, 'deploy_key', return_value=(p/'key', 'ssh-ed25519 test')), \
+                    patch.object(self.choice, 'latest_tag', return_value='v0.3.3'):
+                page = self.choice.catalogue_page(True, False)
+                content, chosen = page({'action':'test','product':'AKROSOC','channel':'stable','pilot':'yes'}, 'code')
+                self.assertIn('confirm_pilot', content)
+                self.assertIsNone(chosen)
+                with self.assertRaises(ValueError):
+                    page({'action':'confirm-online','product':'AKROSOC'}, 'code')
+                _, chosen = page({'action':'confirm-online','product':'AKROSOC','confirm_pilot':'yes'}, 'code')
+                self.assertEqual(chosen, {'product':'AKROSOC','tag':'v0.3.3','pilot':True})
+
     def test_failed_base_lookup_keeps_embedded_catalogue(self):
         with tempfile.TemporaryDirectory() as folder:
             version = Path(folder, 'base.version')

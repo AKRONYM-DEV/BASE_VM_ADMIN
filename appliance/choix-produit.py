@@ -876,29 +876,75 @@ def latest_tag(url, key=None, beta=False):
     return tags[0]
 
 
-def clone_verified(url, tag, target, key=None, timeout=300, report=None):
-    """Ne pas extraire ni exécuter de code avant la vérification d'une release SSH signée."""
+def clone_verified(url, tag, target, key=None, timeout=300, report=None, pilot=False):
+    """Le socle public reste signe ; pilote uniquement pour un produit prive fixe."""
     version_key(tag)
+    if pilot and (key is None or url == BASE_URL or url not in
+                  {f'git@github.com:AKRONYM-DEV/{p["repository"]}.git' for p in PRODUCTS.values()}
+                  or (url.endswith('/ACM.git') and '-beta.' not in tag)):
+        raise RuntimeError('Mode pilote refuse pour ce depot ou ce canal.')
     ref = 'refs/tags/' + tag
     if report: report(f'Téléchargement de {tag} depuis GitHub')
     git('clone', '--no-checkout', '--single-branch', '--depth=1', '--branch', tag,
         '--', url, str(target), key=key, timeout=timeout)
-    # Un tag léger n'a pas de signature. Le nom interne empêche de renommer un ancien tag signé.
-    if report: report('Vérification du tag SSH et du signataire AKRONYM')
-    if git('-C', str(target), 'cat-file', '-t', ref).strip() != 'tag':
-        raise RuntimeError(f'{tag} est un tag léger non signé. Publier un tag SSH signé avec la clé AKRONYM, puis réessayer.')
-    annotation = git('-C', str(target), 'cat-file', 'tag', ref)
-    if f'tag {tag}' not in annotation.split('\n\n', 1)[0].splitlines():
-        raise RuntimeError('Le nom de la version signée est différent de la référence.')
-    if '-----BEGIN SSH SIGNATURE-----' not in annotation.splitlines():
-        raise RuntimeError('La release doit porter une signature SSH.')
-    git('-C', str(target), '-c', 'gpg.format=ssh', '-c', 'gpg.ssh.program=/usr/bin/ssh-keygen',
-        '-c', f'gpg.ssh.allowedSignersFile={SIGNERS}', 'verify-tag', ref)
-    if git('-C', str(target), 'show', ref + ':VERSION').strip() != tag[1:]:
-        raise RuntimeError('VERSION ne correspond pas à la version signée.')
-    if report: report('Signature et VERSION conformes : extraction du code vérifié')
-    git('-C', str(target), 'checkout', '--detach', ref)
+    # A shallow clone of a lightweight tag may not materialize refs/tags/<tag>.
+    # Fetch the exact ref explicitly, and reject a moved tag before checkout.
+    initial = git('-C', str(target), 'rev-parse', '--verify', 'HEAD').strip()
+    git('-C', str(target), 'fetch', '--depth=1', '--no-tags', 'origin',
+        '+' + ref + ':' + ref, key=key, timeout=timeout)
+    obj = git('-C', str(target), 'rev-parse', '--verify', ref).strip()
+    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', obj):
+        raise RuntimeError('Objet Git invalide.')
+    kind = git('-C', str(target), 'cat-file', '-t', obj).strip()
+    commit = git('-C', str(target), 'rev-parse', '--verify', obj + '^{commit}').strip()
+    if commit != initial or kind not in ('tag', 'commit') or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit):
+        raise RuntimeError('Objet de version invalide.')
+    signed = False
+    if kind == 'tag':
+        annotation = git('-C', str(target), 'cat-file', 'tag', obj)
+        header = annotation.split('\n\n', 1)[0].splitlines()
+        if f'tag {tag}' not in header or 'type commit' not in header or f'object {commit}' not in header:
+            raise RuntimeError('Le nom ou la cible de la version est incohérente.')
+        signed = bool(re.search(r'(?m)^-----BEGIN [^\r\n]*SIGNATURE-----\s*$', annotation))
+        if signed:
+            if '-----BEGIN SSH SIGNATURE-----' not in annotation.splitlines():
+                raise RuntimeError('La release doit porter une signature SSH.')
+            if report: report('Vérification du tag SSH et du signataire AKRONYM')
+            git('-C', str(target), '-c', 'gpg.format=ssh', '-c', 'gpg.ssh.program=/usr/bin/ssh-keygen',
+                '-c', f'gpg.ssh.allowedSignersFile={SIGNERS}', 'verify-tag', obj)
+    if not signed and not pilot:
+        raise RuntimeError(f'{tag} est non signé. Publier un tag SSH signé avec la clé AKRONYM.')
+    if git('-C', str(target), 'show', commit + ':VERSION').strip() != tag[1:]:
+        raise RuntimeError('VERSION ne correspond pas au tag.')
+    if report: report('Signature et VERSION conformes' if signed else 'Mode pilote : tag non signé, VERSION conforme')
+    git('-C', str(target), 'checkout', '--detach', commit)
     return target
+
+
+def persist_release_mode(pilot=False):
+    """Choix local, non herite d'un autre kit ou d'une sauvegarde."""
+    path = CONFIG / 'product-release-policy'
+    if not pilot and not path.exists() and not path.is_symlink():
+        return
+    CONFIG.mkdir(mode=0o755, parents=True, exist_ok=True)
+    info = CONFIG.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise RuntimeError('Répertoire de confiance non sûr.')
+    if path.exists() or path.is_symlink():
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise RuntimeError('Politique de release non sûre.')
+    with tempfile.NamedTemporaryFile(dir=CONFIG, delete=False) as handle:
+        temp = Path(handle.name)
+        handle.write(b'pilot\n' if pilot else b'production\n')
+        handle.flush()
+        os.fsync(handle.fileno())
+    try:
+        temp.chmod(0o644)
+        temp.replace(path)
+        capture(('restorecon', str(path)))
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def check_direct_network():
@@ -1026,7 +1072,7 @@ def restore_assistant(p, backup):
             subprocess.run(('restorecon', str(path)), check=False, env=ENV)
 
 
-def prepare_kit(name, url, tag, key, report=None):
+def prepare_kit(name, url, tag, key, report=None, pilot=False):
     """Télécharger un produit vérifié et préparer son kit AVANT toute suppression d'un autre kit."""
     p = PRODUCTS[name]
     kit = Path(p['kit'])
@@ -1034,8 +1080,10 @@ def prepare_kit(name, url, tag, key, report=None):
         work = Path(work)
         staged = work / 'kit'
         staged.mkdir(mode=0o755)
-        checkout = (clone_verified(url, tag, staged / p['checkout'], key, report=report) if report
-                    else clone_verified(url, tag, staged / p['checkout'], key))
+        kwargs = {'report': report} if report else {}
+        if pilot:
+            kwargs['pilot'] = True
+        checkout = clone_verified(url, tag, staged / p['checkout'], key, **kwargs)
         script = checkout / 'appliance/kit.sh'
         if not script.is_file() or script.is_symlink():
             raise RuntimeError('Cette version ne propose pas de kit compatible avec l’appliance.')
@@ -1298,6 +1346,7 @@ def catalogue_page(online, direct, hint=None):
     """Action callback: all decisions are authenticated and validated server-side."""
     names = [name for name in PRODUCTS if online or (not direct and not PRODUCTS[name].get('web_install') and bundled(name))]
     tags = {}  # only tags returned by this wizard's authenticated repository check
+    pilots = {}
     def callback(form, csrf):
         action = form.get('action', 'start')
         back = web_form(csrf, '<button>Retour au catalogue</button>', 'start')
@@ -1324,7 +1373,13 @@ def catalogue_page(online, direct, hint=None):
         if action == 'product':
             options = ''
             if online:
-                options += web_form(csrf, field + '<label>Canal <select name="channel"><option value="stable">Stable</option><option value="beta">Bêta</option></select></label><button>Configurer GitHub</button>', 'key')
+                channels = ('<option value="stable">Stable</option><option value="beta">Bêta</option>' if name == 'ACM'
+                            else '<option value="stable">Versions disponibles</option>')
+                options += web_form(csrf, field + '<label>Canal <select name="channel">' + channels +
+                    '</select></label><label><input type="checkbox" name="pilot" value="yes"> '
+                    'Mode pilote / bêta : autoriser les produits non signés depuis le dépôt privé AKRONYM.</label>'
+                    '<p>En production, signature SSH obligatoire. Le socle public demeure signé.</p>'
+                    '<button>Configurer GitHub</button>', 'key')
             if not direct and not product.get('web_install') and bundled(name):
                 options += web_form(csrf, field + '<button>Utiliser le kit embarqué</button>', 'offline')
             return f'<h2>{escape(product["title"])}</h2>' + options + back, None
@@ -1337,7 +1392,12 @@ def catalogue_page(online, direct, hint=None):
         if action == 'confirm-online':
             if name not in tags:
                 raise ValueError('Tester l’accès au dépôt avant confirmation.')
-            return f'<p>{name} {escape(tags[name])} sélectionné. Préparation du kit signé.</p>', {'product': name, 'tag': tags[name]}
+            pilot = pilots.get(name, False)
+            if pilot and form.get('confirm_pilot') != 'yes':
+                raise ValueError('Confirmation du mode pilote requise.')
+            chosen = {'product': name, 'tag': tags[name]}
+            if pilot: chosen['pilot'] = True
+            return f'<p>{name} {escape(tags[name])} sélectionné. Préparation du kit.</p>', chosen
         repository = product['repository']
         url = f'git@github.com:AKRONYM-DEV/{repository}.git'
         key, public = deploy_key(name)
@@ -1347,10 +1407,15 @@ def catalogue_page(online, direct, hint=None):
         if action in ('key', 'test'):
             channel = form.get('channel')
             tags.pop(name, None)
-            if channel not in ('stable', 'beta'):
+            pilots.pop(name, None)
+            if channel not in ('stable', 'beta') or (name != 'ACM' and channel == 'beta'):
                 raise ValueError('Canal invalide.')
+            pilot = form.get('pilot') == 'yes'
+            if pilot and name == 'ACM' and channel != 'beta':
+                raise ValueError('Le canal stable ACM exige une signature. Choisir le canal bêta.')
+            pilot_value = 'yes' if pilot else 'no'
             key_page = (f'<p>Ajouter cette clé publique dans <a href="https://github.com/AKRONYM-DEV/{repository}/settings/keys" target="_blank" rel="noopener noreferrer">GitHub → Settings → Deploy keys</a>, en lecture seule.</p>'
-                        f'<pre>{escape(public)}</pre>' + web_form(csrf, field + f'<input type="hidden" name="channel" value="{channel}"><button>Tester l’accès au dépôt</button>', 'test') + back)
+                        f'<pre>{escape(public)}</pre>' + web_form(csrf, field + f'<input type="hidden" name="channel" value="{channel}"><input type="hidden" name="pilot" value="{pilot_value}"><button>Tester l’accès au dépôt</button>', 'test') + back)
             if action == 'key':
                 return key_page, None
             try:
@@ -1360,7 +1425,12 @@ def catalogue_page(online, direct, hint=None):
             except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
                 return '<p>Accès impossible ou aucune release compatible. Vérifier la clé et le canal.</p>' + f'<pre>{escape(diagnostic(exc))}</pre>' + key_page, None
             tags[name] = tag
-            return f'<p>Version proposée : <strong>{escape(tag)}</strong>. La signature sera vérifiée avant tout lancement de code.</p>' + web_form(csrf, field + '<button>Télécharger et confirmer</button>', 'confirm-online') + back, None
+            pilots[name] = pilot
+            notice = ('Mode pilote : le code non signé du dépôt privé sera autorisé.' if pilot else
+                      'La signature sera vérifiée avant tout lancement de code.')
+            confirmation = ('<label><input type="checkbox" name="confirm_pilot" value="yes" required> '
+                            'Je confirme le mode pilote, réservé aux tests.</label>' if pilot else '')
+            return f'<p>Version proposée : <strong>{escape(tag)}</strong>. {notice}</p>' + web_form(csrf, field + confirmation + '<button>Télécharger et confirmer</button>', 'confirm-online') + back, None
         raise ValueError('Étape invalide.')
     return callback
 
@@ -1570,7 +1640,8 @@ class CatalogueDeployment:
         def task(report):
             report(f'Préparation de {name} {tag}')
             key, _ = deploy_key(name)
-            prepare_kit(name, f'git@github.com:AKRONYM-DEV/{PRODUCTS[name]["repository"]}.git', tag, key, report=report)
+            kwargs = {"pilot": True} if self.selected.get("pilot") else {}
+            prepare_kit(name, f'git@github.com:AKRONYM-DEV/{PRODUCTS[name]["repository"]}.git', tag, key, report=report, **kwargs)
         self.job = DeploymentJob(task)
 
     def prepare_product(self, report):
@@ -1586,6 +1657,7 @@ class CatalogueDeployment:
                 raise RuntimeError('Compte déjà présent sur cette Rocky ; aucune modification.')
         report('Préparation du compte de VM et du service de reprise')
         install_web_helper()
+        persist_release_mode(bool(self.selected.get('pilot')))
         apply('AKROSOC', None, direct=self.direct, launch=False, report=report)
 
     def __call__(self, form, csrf):
@@ -1639,7 +1711,7 @@ class CatalogueDeployment:
             self.job = None; self.selected = None
             return self.catalogue({}, csrf)
         if action == 'continue-kit':
-            return content + '<p>Reprendre la configuration réseau et stockage sur la console locale.</p>', {'product': name}
+            return content + '<p>Reprendre la configuration réseau et stockage sur la console locale.</p>', {'product': name, **({'pilot': True} if self.selected.get('pilot') else {})}
         return content + web_form(csrf, '<button>Continuer vers le stockage et la configuration du produit</button>', 'continue-kit') + web_form(csrf, '<button>Retour au catalogue</button>', 'back-kit'), None
 
 
@@ -1650,6 +1722,7 @@ def choose_web(online, direct, hint=None):
     name = chosen['product']
     if not bundled(name):
         raise RuntimeError('Kit non disponible.')
+    persist_release_mode(bool(chosen.get('pilot')))
     return name
 
 
