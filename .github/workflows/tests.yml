@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Outils
-        run: sudo apt-get install -y -qq putty-tools openssh-client python3-cryptography >/dev/null
+        run: sudo apt-get install -y -qq putty-tools openssh-client python3-cryptography openssl >/dev/null
       - name: Recuperation du depot (SHA-256)
         env:
           TOKEN: ${{ github.token }}
@@ -30,7 +30,7 @@ jobs:
     container: docker.io/rockylinux/rockylinux:10
     steps:
       - name: Paquets Rocky
-        run: dnf -y -q install git python3 python3-cryptography openssh openssh-server openssh-clients shadow-utils >/dev/null
+        run: dnf -y -q install git python3 python3-cryptography openssh openssh-server openssh-clients shadow-utils openssl >/dev/null
       - name: Recuperation du depot (SHA-256)
         env:
           TOKEN: ${{ github.token }}
