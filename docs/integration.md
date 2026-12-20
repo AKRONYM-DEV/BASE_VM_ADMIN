@@ -56,3 +56,43 @@ le nom, les dates et la chaîne fournie (CA privée explicitement fournie autori
 `tls_admin.describe(path)` renvoie seulement les informations et la chaîne publique.
 L'application conserve son contrôle d'accès, son transport privilégié, les permissions,
 la publication atomique, le redémarrage et le retour arrière spécifiques au produit.
+
+
+## Interface commune (0.7.4)
+
+Le socle détient désormais le rendu graphique commun : `base_vm_admin/common_ui.py`, les
+ressources `base_vm_admin/ui_assets/` (CSS et logo AKRONYM inchangés depuis ARP 0.30.2,
+commit `8b53b3f4311c5af86a7c15d3b2dca67a1dd8e70f34fd9c8e95e905e5bdecd847`)
+et les options communes complémentaires. Ne pas redéfinir la palette dans les produits.
+
+- Embarquer le module et le dossier entier de ressources à partir d'une version figée du socle.
+- Servir les ressources locales autorisées par `common_ui.ASSET_TYPES` et `common_ui.asset(name)`.
+- Utiliser `common_ui.document(title, body, product=..., name=..., subtitle=..., version=...,
+  node=..., csrf=..., sections=..., active=...)` pour le bandeau, les onglets, le contenu et le pied de page.
+- Utiliser `common_ui.admin_tiles(routes, states=..., descriptions=...)` pour conserver les mêmes
+  libellés, ordre et composants d'administration. Les routes et droits d'accès restent vérifiés
+  côté produit. Les entrées non raccordées restent non interactives.
+- Les fragments HTML métier sont produits et échappés par l'application ; sessions, CSRF, SSO,
+  permissions et opérations privilégiées restent contrôlés par les produits.
+
+ARP 0.30.3, ACM 0.27.0-beta.23 et AkroSOC 0.3.1 utilisent ce moteur dans leurs nouveaux kits.
+ARP conserve ses gabarits Jinja métier et son JavaScript : le bandeau, la navigation, le pied de
+page et le catalogue sont rendus par les fonctions partagées. ACM conserve ses styles métier
+(PKI, certificats, appareils, etc.) et ajoute `shell_css()` pour aligner le chrome et le menu.
+Les comptes, CSRF, droits lecteur/admin, annotations de portée cluster et routes restent propres au produit.
+Les entrées non applicables peuvent être masquées (`hidden`), et les entrées spécifiques
+ajoutées (`extra`), sans modifier les libellés communs.
+
+## Contrôles et support
+
+`diagnostics.snapshot(engine, mode, services=...)` utilise les commandes bornées du moteur
+Support, en lecture seule ; les modes réseau, sécurité et vérification de l'installation sont
+fermés et les unités proviennent du profil statique du produit. Le mot « conforme » ne vaut que
+pour le contrôle effectué (pas une certification de sécurité).
+AkroSOC raccorde également `support.Profile` et `Support.dispatch` (archive, debug temporaire,
+PCAP tronqué, suppression et expiration). Le broker privilégié expose uniquement des opérations
+fermées ; l'interface lit des exports temporaires de root avec validation de propriétaire et
+permissions. Jamais de contenu de base client dans l'archive.
+Ne pas confondre les diagnostics en lecture seule avec une modification du réseau ou une
+protection active des secrets. Les mécanismes de configuration, sauvegarde/restauration,
+SSO et haute disponibilité existants restent spécifiques aux produits jusqu'à leur migration validée.
