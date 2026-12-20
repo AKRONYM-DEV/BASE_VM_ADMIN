@@ -96,3 +96,10 @@ permissions. Jamais de contenu de base client dans l'archive.
 Ne pas confondre les diagnostics en lecture seule avec une modification du réseau ou une
 protection active des secrets. Les mécanismes de configuration, sauvegarde/restauration,
 SSO et haute disponibilité existants restent spécifiques aux produits jusqu'à leur migration validée.
+
+## Administration applicative (0.7.6)
+
+- `acm_client.configuration(values, current)` et `fetch(config, hostname, known)` : abonnement Web TLS ACM, HTTPS avec validation de CA, jeton conservé seulement sur la même destination, contrôle de l'empreinte et de la paire TLS. Le produit doit installer la paire transactionnellement.
+- `backup_crypto.generate()`, `encrypt_file()`, `decrypt_file()` : moteur AKBK1 commun chiffré par blocs, authentification des métadonnées et fin d'archive. Le produit doit définir un périmètre d'archives strict, vérifier la restauration et conserver la clé publique. La clé privée est remise une seule fois à l'administrateur. Nécessite le paquet Python cryptography. Ne pas confondre AKBK1 et les formats historiques ARP/ACM.
+- `notifications.parse_form()`, `dispatch()`, `send_push()` : validation commune et transports SMTP, Teams, SNMP et PRTG. Le produit conserve l'état des contrôles et rappels ; ne jamais publier les champs secrets.
+- AkroSOC est le premier consommateur de ces trois modules. La migration des moteurs historiques ARP/ACM et de leurs formats nécessite des tests de compatibilité séparés.

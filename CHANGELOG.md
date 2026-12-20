@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.7.6
+
+- Moteurs mutualisés : client ACM Web TLS (HTTPS vérifié, validation de la paire et de l’empreinte), chiffrement de sauvegardes en flux AKBK1 (X25519/HKDF/AES-GCM), notifications SMTP/Teams/SNMP/PRTG repris d’ARP.
+- Première intégration dans AkroSOC ; les formats d’archives et les moteurs opérationnels ARP/ACM existants ne sont pas modifiés dans cette version.
+
 ## 0.7.5
 
 - Mode pilote explicite dans le catalogue HTTPS et API commune de politique de signature. Socle public toujours signé ; uniquement les dépôts privés AKRONYM via SSH épinglé, tags sans signature autorisés en pilote ; signatures invalides toujours refusées.
