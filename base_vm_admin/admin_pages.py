@@ -94,20 +94,121 @@ def restore_body(name,s,*,scope,url='/admin/backups'):
         action_form(s,url+"/restore/"+name,input_("Clé privée AKBK1","key",kind="password",maxlen=64)+reauth_field()+confirm("Restaurer intégralement les données de l’archive"),"Restaurer"))
     return body
 
-def cortex_body(st,s,*,maximum,note='',job='',url='/admin/cortex'):
-    body=card("Agent Cortex XDR de la VM",paragraphs(note or "Installation de l’agent Cortex XDR sur cette VM.")+
-        table(["Paquet","Version","Installation"],[[h(r["name"]),h(r["version"]),h(stamp(r["installed"]))] for r in st.get("installed",[])])+
-        table(["Service","État"],[[h(r["unit"]),h(r["active"])] for r in st.get("services",[])])+
-        paragraphs("Configuration Cortex présente : "+("oui" if st.get("conf_present") else "non")))
-    if not st.get("running"):
-        body+=card("Importer le kit officiel Linux",paragraphs("Archive .tar.gz contenant le RPM et cortex.conf générée dans Cortex. Contrôles de l’archive, empreinte et compatibilité avant installation.")+upload_form(s,"cortex",url+"/upload",".tar.gz,.tgz",maximum,url))
-        if st.get("package"):
-            p=st["package"]
-            body+=card("Paquet préparé",definition([("Paquet",p["name"]),("Version",p["version"]),("Architecture",p["arch"]),("SHA-256",p["sha256"])])+
-                action_form(s,url,hidden("action","install")+reauth_field()+confirm("Installer le kit Cortex XDR que je viens de vérifier"),"Installer"))
-    else: body+=card("Installation",paragraphs("Installation en cours."))
-    body+=card("Journal",'<pre class="code">'+h("\n".join(st.get("log") or []))+'</pre>'+job)
-    return body
+def screen(body):
+    return '<div class="admin-screen">' + body + "</div>"
+
+
+def lines(value):
+    """Journal du socle : liste de lignes ou texte."""
+    return "\n".join(str(x) for x in value) if isinstance(value, (list, tuple)) else str(value or "")
+
+
+def mib(value):
+    return f"{(value or 0) / 1048576:.2f}".replace(".", ",") + " Mio"
+
+
+def screen_form(s, url, extra, fields, label, *, primary=False, danger=False, ask="", confirmation="", multipart=False,
+                disabled=False):
+    """Formulaire des écrans communs. extra, fields et confirmation sont déjà échappés ; csrf toujours en premier."""
+    cls = "btn primary" if primary else "btn danger-btn" if danger else "btn"
+    sure = ('<label class="cb"><input type="checkbox" name="confirm" value="yes" required> ' + h(ask) + "</label>"
+            if ask else "")
+    return ('<form method="post" action="' + h(url) + '" class="admin-form"'
+            + (' enctype="multipart/form-data"' if multipart else "") + ">" + hidden("csrf", s["csrf"]) + extra + fields
+            + sure + confirmation + '<button class="' + cls + '"' + (" disabled" if disabled else "") + ">" + h(label)
+            + "</button></form>")
+
+
+def refresh_note(url, running):
+    """Actualisation : automatique si le produit sert le script d'ARP, sinon par le lien."""
+    return ('<div data-autorefresh="5" hidden></div>' if running else "") + (
+        '<p class="muted">' + ("Opération en cours. " if running else "") + a(url, "Actualiser") + "</p>")
+
+
+def node_cards(cards):
+    return '<div class="cols">' + "".join(cards) + "</div>" if len(cards) > 1 else "".join(cards)
+
+
+def cortex_body(nodes, s, *, archive=None, url="/admin/cortex", upload_url="", upload="", submit=None, confirmation="",
+                readonly=False, note="", missing="", job=""):
+    """Écran Cortex unique. nodes : ((nom, état de cortex.status ou {"error"}), ...).
+
+    archive : paquet contrôlé, commun aux nœuds (à défaut, « package » du premier nœud) ;
+    upload  : fragment d'envoi du produit ; à défaut, formulaire multipart « archive » vers upload_url ;
+    submit  : nom du nœud -> (URL, champs cachés échappés) ; missing : texte si aucune archive n'est prête.
+    Un nœud peut porter « note » : fragment déjà échappé (état du pair, dernière demande).
+    """
+    submit = submit or (lambda node: (url, hidden("action", "install") + (hidden("node", node) if len(nodes) > 1 else "")))
+    archive = archive or (nodes[0][1].get("package") if nodes else None)
+    running = any(st.get("running") for _, st in nodes)
+    body = note + '<section class="card"><h2>1. Archive d’installation</h2><p class="muted">Archive <code>.tar.gz</code> ' \
+        "générée depuis la console Cortex (paquet Linux RPM) : un paquet <code>.rpm</code> et le fichier " \
+        "<code>cortex.conf</code>, rien d’autre, 2 Gio au plus. Elle est contrôlée avant toute installation : fichiers " \
+        "ordinaires uniquement, un seul paquet, empreintes internes du paquet.</p>"
+    if not readonly:
+        if upload:
+            body += upload
+        elif upload_url:
+            body += screen_form(s, upload_url, "", '<label>Archive<input type="file" name="archive" '
+                                'accept=".tar.gz,.tgz,application/gzip" required></label>', "Envoyer et contrôler",
+                                primary=True, multipart=True, disabled=running)
+    if archive:
+        if archive.get("warning"):
+            body += '<div class="flash warn">' + h(archive["warning"]) + "</div>"
+        rows = [("Paquet", (archive.get("rpm") or "") + " — " + " ".join(
+            str(archive.get(k) or "") for k in ("name", "version")) + " (" + str(archive.get("arch") or "") + ")")]
+        if archive.get("summary"):
+            rows.append(("Description", archive["summary"]))
+        origin = " · ".join(x for x in (archive.get("filename"), mib(archive["size"]) if archive.get("size") else "",
+                                        "envoyée par " + archive["by"] if archive.get("by") else "") if x)
+        if origin:
+            rows.append(("Archive", origin))
+        when = archive.get("uploaded") or archive.get("checked")
+        if when:
+            rows.append(("Contrôlée le", stamp(when)))
+        rows.append(("SHA-256", archive.get("sha256") or ""))
+        if archive.get("conf_sha256"):
+            rows.append(("cortex.conf (SHA-256)", archive["conf_sha256"]))
+        body += definition(rows)
+    else:
+        body += paragraphs(missing or "Aucune archive envoyée.")
+    body += "</section>"
+
+    def one(name, st):
+        part = '<section class="card"><h2>2. ' + h(name) + (" " + tag("installation en cours", "warn") if st.get("running") else "") + "</h2>"
+        part += st.get("note", "")
+        if st.get("error"):
+            return part + '<div class="flash err">' + h(st["error"]) + "</div></section>"
+        found = st.get("installed") or []
+        part += "<p>" + (" ".join(tag(str(i["name"]) + " " + str(i["version"]), "ok")
+                                  + (' <span class="muted">installé le ' + h(stamp(i["installed"])) + "</span>" if i.get("installed") else "")
+                                  for i in found) or tag("agent non installé"))
+        part += ' <span class="muted">· /etc/panw/cortex.conf ' + ("présent" if st.get("conf_present") else "absent") + "</span></p>"
+        if st.get("services"):
+            part += table(["Service", "État"], [["<code>" + h(u["unit"]) + "</code>", tag(
+                u["active"] + (" (" + u["sub"] + ")" if u.get("sub") else ""),
+                "ok" if u["active"] == "active" else "crit" if u["active"] == "failed" else "")] for u in st["services"]])
+        if archive and not readonly:
+            same = any(i["name"] == archive.get("name") and i["version"] == archive.get("version") for i in found)
+            target, extra = submit(name)
+            if same:
+                part += '<p class="ok-text">Version ' + h(archive.get("version")) + " déjà installée.</p>"
+            elif not st.get("running"):
+                part += screen_form(s, target, extra, "", ("Mettre à jour" if found else "Installer") + " sur " + name, primary=True,
+                                    ask="Installer " + str(archive.get("rpm") or "") + " sur " + name, confirmation=confirmation)
+        if st.get("log"):
+            part += "<details" + (" open" if st.get("running") else "") + "><summary>Journal d’installation</summary><pre class=\"code\">" \
+                + h(lines(st["log"])) + "</pre></details>"
+        if st.get("cytool"):
+            part += "<details><summary>État de l’agent (cytool runtime query)</summary><pre class=\"code\">" + h(st["cytool"]) + "</pre></details>"
+        return part + "</section>"
+
+    body += node_cards([one(name, st) for name, st in nodes])
+    if len(nodes) > 1:
+        body += ('<p class="muted">Conseil : installer d’abord sur le nœud de secours, vérifier dans la console Cortex que l’agent '
+                 "se connecte, puis sur le nœud actif. L’archive est transmise à l’autre nœud, qui vérifie son empreinte.</p>")
+    return screen(body + job + refresh_note(url, running))
+
 
 def notifications_body(st,s,*,product,note='',job='',url='/admin/alerts'):
     config=channels.merged(st.get("config",{})); e=config["email"]; sn=config["snmp"]; p=config["prtg"]; res=config["resources"]
@@ -147,14 +248,13 @@ def system_content(st,s,*,url='/admin/updates'):
                    post_button(s,url,"os-all","Tout mettre à jour","Confirmer toutes les mises à jour"))
     return body
 
-def updates_body(st,s,*,product,url='/admin/updates',policy_url='/admin/security'):
+def updates_body(st,s,*,product,url='/admin/updates'):
     up=st.get("updates") or {}
     body=card("Version "+product,definition([("Installée",st["version"]),("Dernier résultat vérifié",up.get("tag","Non recherché"))])+
-              paragraphs("Mode pilote : tags non signés autorisés depuis le dépôt privé AKRONYM." if (st.get("signature_policy") or {}).get("mode")=="pilot" else "Production : signature SSH obligatoire.")+
-              a(policy_url,"Politique de signature des versions")+paragraphs("Les paramètres et la base sont conservés.")+
+              paragraphs("Source : dépôt GitHub AKRONYM. Les paramètres et la base sont conservés.")+
               (post_button(s,url,"check","Rechercher une mise à jour") if not st["active"] else paragraphs("Une maintenance est en cours.")))
     if up.get("available") and not st["active"]:
-        body+=card("Version disponible",paragraphs(up["tag"] + (" · Non signée, mode pilote" if up.get("signature")=="pilote" else " · Signature vérifiée"))+post_button(s,url,"upgrade","Installer","Confirmer l’installation et la courte interruption",hidden("tag",up["tag"])))
+        body+=card("Version disponible",paragraphs(up["tag"])+post_button(s,url,"upgrade","Installer","Confirmer l’installation et la courte interruption",hidden("tag",up["tag"])))
     body+=system_content(st,s,url=url)
     body+=card("Suivi",job_status(st)+a(url,"Actualiser"))
     return body
@@ -312,32 +412,147 @@ def ssh_body(nodes, s, *, product, config_file, url="/admin/ssh", submit=None, d
              "jours, ou la case de test doit être cochée. La console de la VM reste toujours utilisable.</p>" + controls + "</section></div>")
     return '<div class="admin-screen">' + body + "</div>"
 
-def inspect_body(title,rows):
-    labels={"ok":("Conforme","good"),"warn":("À vérifier","warn"),"unknown":("Non vérifiable","neutral"),"info":("Information","neutral")}
-    body=card(title, paragraphs("Contrôles locaux en lecture seule. Aucun réglage système n’est modifié.")+
-        table(["Contrôle","État","Résultat"],[[h(r["label"]),tag(*labels.get(r["state"],labels["unknown"])),
-            '<pre>'+h(r["detail"])+'</pre>'] for r in rows]))
-    return body
+CHECK_STATES = {"ok": ("ok", "OK"), "ko": ("crit", "KO"), "warn": ("warn", "à vérifier"), "skip": ("", "ignoré"),
+                "unknown": ("", "non vérifiable"), "info": ("", "information")}
 
-def support_body(st,s,*,url='/admin/support'):
-    body=card("Archive de diagnostic",paragraphs("Archive locale, sans export de la base ni des clés. Vérifier son contenu avant de la transmettre. Conservation temporaire : une heure.")+
-        action_form(s,url,hidden("operation","bundle")+select("Période","hours",[(1,"1 heure"),(24,"24 heures"),(168,"7 jours")],24),"Générer l’archive"))
-    body+=card("Mode debug temporaire",paragraphs("Journalisation des routes et durées HTTP, sans corps, paramètres d’URL ni en-têtes. Arrêt automatique après 30 minutes.")+
-        action_form(s,url,hidden("operation","debug")+hidden("enabled","no" if st.get("debug") else "yes"),"Désactiver" if st.get("debug") else "Activer"))
-    capture=st.get("capture") or {}
-    if st.get("tcpdump") and not capture.get("running"):
-        body+=card("Capture PCAP",paragraphs("Les paquets peuvent contenir des données sensibles. Limiter la capture au flux nécessaire ; en-têtes tronqués par défaut.")+
-            action_form(s,url,hidden("operation","capture-start")+select("Interface","interface",[(v,v) for v in st.get("interfaces",[])])+
-              select("Durée","duration",[(60,"1 min"),(300,"5 min"),(900,"15 min")],60)+input_("Filtre BPF (facultatif)","filter",required=False,maxlen=240)+confirm("Autoriser la capture locale"),"Démarrer"))
-    elif capture.get("running"):
-        body+=card("Capture PCAP",action_form(s,url,hidden("operation","capture-stop"),"Arrêter"))
-    else:
-        body+=card("Capture PCAP",paragraphs("tcpdump n’est pas installé sur cette VM."))
-    for kind,label in (("bundle","Archive"),("capture","Capture")):
-        row=st.get(kind) or {}
-        body+=card(label,paragraphs("En cours" if row.get("running") else row.get("detail") or row.get("result") or "Aucune opération")+
-            (a(url+"/"+kind,label+" : télécharger","button")+action_form(s,url,hidden("operation","delete")+hidden("kind",kind)+confirm("Supprimer le fichier"),"Supprimer") if row.get("available") and not row.get("running") else ""))
-    return body
+
+def check_state(row):
+    if "state" in row:
+        return row["state"] if row["state"] in CHECK_STATES else "unknown"
+    return "ok" if row.get("ok") else "ko"
+
+
+def check_list(rows):
+    """Contrôles : {"label", "state" ou "ok", "detail", "fix"}. Le détail d'un point conforme est replié."""
+    body = ""
+    for row in rows:
+        state = check_state(row)
+        detail = lines(row.get("detail"))
+        if detail and state in ("ok", "info", "skip"):
+            detail = "<details><summary>Détail</summary><pre class=\"code\">" + h(detail) + "</pre></details>" if detail not in ("active", "running", "Enforcing") else ""
+        elif detail:
+            detail = "<pre class=\"code\">" + h(detail) + "</pre>"
+        body += ("<li>" + tag(CHECK_STATES[state][1], CHECK_STATES[state][0]) + " <strong>" + h(row["label"]) + "</strong>" + detail
+                 + ("<p>À faire : " + h(row["fix"]) + "</p>" if row.get("fix") else "") + "</li>")
+    return '<ul class="checks-list">' + body + "</ul>"
+
+
+def inspect_body(title, rows):
+    return screen(card(title, paragraphs("Contrôles locaux en lecture seule. Aucun réglage système n’est modifié.") + check_list(rows)))
+
+
+def security_body(nodes, *, extra="", note=""):
+    """Écran Sécurité : contrôles en lecture seule de chaque nœud, puis blocs du produit (« extra », déjà échappé)."""
+    cards = [card(name, '<div class="flash err">' + h(data["error"]) + "</div>" if data.get("error") else check_list(data.get("checks") or ()))
+             for name, data in nodes]
+    return screen('<p class="muted">Contrôles en lecture seule. Aucun réglage n’est modifié.</p>' + note + node_cards(cards) + extra)
+
+
+def verify_body(nodes, *, url="/admin/verify", support_url="/admin/support", recipe=None, recipe_url="", note=""):
+    """Contrôle de l'installation unique. nodes : ((nom, {"checks": [...], "error", "vip"}), ...).
+
+    recipe : résultat de la recette fonctionnelle du produit ({"groups", "ok", "warn", "ko", "total"}), s'il en a une.
+    """
+    body = ('<p class="muted">Contrôles en lecture seule : SELinux, pare-feu, services, espace disque, horloge. Diagnostic complet '
+            "(journaux, réseau, certificats) : " + a(support_url, "Support et diagnostic") + ". " + a(url, "Relancer") + "</p>" + note)
+    if recipe_url:
+        result = ""
+        if recipe:
+            result = (tag(str(recipe["ko"]) + " échec(s)", "crit") if recipe["ko"] else
+                      tag(str(recipe["warn"]) + " avertissement(s)", "warn") if recipe["warn"] else
+                      tag(str(recipe["ok"]) + "/" + str(recipe["total"]) + " OK", "ok"))
+        body += ('<section class="card"><h2>Recette fonctionnelle ' + result + '</h2><p class="muted">À lancer après chaque mise à jour : '
+                 "contrôle les services publiés depuis chaque nœud, sans rien modifier.</p><p>" + a(recipe_url, "Lancer la recette", "button") + "</p>"
+                 + "".join("<h3>" + h(g["title"]) + "</h3>" + check_list(g["items"]) for g in (recipe or {}).get("groups", ())) + "</section>")
+
+    def one(name, data):
+        states = [check_state(c) for c in data.get("checks") or ()]
+        if data.get("error"):
+            badge = tag("injoignable", "crit")
+        elif "ko" in states:
+            badge = tag(str(states.count("ko")) + " point(s) en échec", "crit")
+        elif "warn" in states or "unknown" in states:
+            badge = tag(str(states.count("warn") + states.count("unknown")) + " point(s) à vérifier", "warn")
+        else:
+            badge = tag("tout est en ordre", "ok")
+        if data.get("vip") is not None:
+            badge += " " + (tag("porte la VIP", "ok") if data["vip"] else tag("secours"))
+        return ('<section class="card"><h2>' + h(name) + " " + badge + "</h2>"
+                + ('<div class="flash err">' + h(data["error"]) + "</div>" if data.get("error") else check_list(data.get("checks") or ()))
+                + "</section>")
+
+    return screen(body + node_cards([one(name, data) for name, data in nodes]))
+
+SUPPORT_ACTIONS = ("bundle", "debug", "capture-start", "capture-stop", "delete")
+CAPTURE_RESULTS = {"size-limit": "Taille maximale atteinte.", "stopped": "Capture arrêtée (manuellement ou durée maximale).",
+                   "finished": "Capture terminée.", "interrupted": "Flux interrompu."}
+
+
+def support_body(nodes, s, *, url="/admin/support", submit=None, download=None, confirmation="", note="", extra="",
+                 content="Journaux bornés, état des services, réseau, certificats, permissions et sauvegardes"):
+    """Écran Support unique. nodes : ((nom, état du moteur support ou {"error"}), ...).
+
+    submit   : (action, nœud) -> (URL, champs cachés échappés) ; download : (type, nœud) -> URL GET, ou None pour un POST
+    confirmé vers l'action « download » ; note, extra : fragments du produit déjà échappés (lien du pair, diagnostic).
+    """
+    several = len(nodes) > 1
+    submit = submit or (lambda action, node: (url, hidden("operation", action) + (hidden("node", node) if several else "")))
+    running = any((st.get(kind) or {}).get("running") for _, st in nodes for kind in ("bundle", "capture"))
+    body = ('<div class="flash warn">Les archives et captures peuvent contenir des données sensibles : les contrôler avant tout partage. '
+            "Fichiers conservés 1 heure sur le nœud, effacés au redémarrage ; une nouvelle génération remplace la précédente. "
+            "Aucun envoi automatique.</div>" + note + extra)
+
+    def one(name, st):
+        def post(action, fields, label, **options):
+            target, more = submit(action, name)
+            return screen_form(s, target, more, fields, label, confirmation=confirmation, **options)
+
+        def result(kind, label):
+            row = st.get(kind) or {}
+            if row.get("running"):
+                return ""
+            part = ('<p class="crit-text">Dernier lancement en échec : ' + h(row.get("detail")) + "</p>" if row.get("result") == "error" else "")
+            if row.get("available"):
+                part += ("<p>" + h(CAPTURE_RESULTS.get(row.get("detail"), "") if kind == "capture" else "") + " Fichier disponible : "
+                         + h(mib(row.get("size"))) + (", expire le " + h(stamp(row["expires"])) if row.get("expires") else "") + ".</p>")
+                link = download(kind, name) if download else None
+                part += ('<p class="actions-bar">' + a(link, "Télécharger", "button") + "</p>" if link else
+                         post("download", hidden("kind", kind), "Télécharger"))
+                part += ("<details><summary>Supprimer</summary>" + post("delete", hidden("kind", kind), "Supprimer", danger=True,
+                                                                        ask="Supprimer " + label + " de " + name) + "</details>")
+            return part
+
+        head = '<section class="card"><h2>' + h(name) + (" " + tag("debug actif", "warn") if st.get("debug") else "") + "</h2>"
+        if st.get("error"):
+            return head + '<div class="flash err">' + h(st["error"]) + "</div></section>"
+        part = head + '<h3>Archive de diagnostic</h3><p class="muted">' + h(content) + ". Masquage prudent, non exhaustif. Ni clé, ni secret, ni base.</p>"
+        if (st.get("bundle") or {}).get("running"):
+            part += '<p class="warn-text">Génération en cours…</p>'
+        else:
+            part += post("bundle", select("Période du journal", "hours", [(1, "1 heure"), (24, "24 heures"), (168, "7 jours")], 24),
+                         "Générer l’archive et le rapport", primary=True)
+        part += result("bundle", "l’archive")
+        until = st.get("debug_until")
+        part += ('<h3>Mode debug temporaire</h3><p class="muted">Trace les requêtes de l’interface et les opérations système (route, code, durée), '
+                 "sans corps, paramètres ni identifiants. Arrêt automatique après 30 minutes.</p>"
+                 + ('<p class="warn-text">Actif' + (" jusqu’au " + h(stamp(until)) if until else "") + ".</p>" if st.get("debug") else "<p>Inactif.</p>")
+                 + post("debug", '<label class="cb"><input type="checkbox" name="enabled"' + (" checked" if st.get("debug") else "")
+                        + "> Activer le mode debug (30 minutes)</label>", "Appliquer"))
+        part += ('<h3>Capture réseau PCAP</h3><p class="muted">Une capture par nœud, 15 minutes et 100 Mio au plus. Même tronqués, les paquets '
+                 "peuvent contenir du trafic sensible.</p>")
+        if (st.get("capture") or {}).get("running"):
+            part += '<p class="warn-text">Capture en cours…</p>' + post("capture-stop", "", "Arrêter la capture", danger=True)
+        elif not st.get("tcpdump"):
+            part += '<p class="warn-text">tcpdump absent sur ce nœud (<code>dnf install tcpdump</code>).</p>'
+        else:
+            part += post("capture-start", select("Interface", "interface", [(i, i) for i in st.get("interfaces") or ()])
+                         + '<label>Filtre BPF (facultatif)<input name="filter" maxlength="240" placeholder="host 192.0.2.10 and port 443"></label>'
+                         + select("Durée maximale", "duration", [(60, "1 minute"), (300, "5 minutes"), (900, "15 minutes")], 300)
+                         + '<label class="cb"><input type="checkbox" name="full"> Paquets complets (au lieu de 96 octets par paquet)</label>',
+                         "Démarrer la capture", primary=True, ask="Démarrer une capture réseau sur " + name)
+        return part + result("capture", "la capture") + "</section>"
+
+    return screen(body + node_cards([one(name, st) for name, st in nodes]) + refresh_note(url, running))
 
 def password_body(s,*,url='/admin/users'):
     body=card("Compte local admin",paragraphs("Compte administrateur unique. Le changement de mot de passe ferme toutes les sessions.")+
@@ -347,7 +562,7 @@ def password_body(s,*,url='/admin/users'):
     return body
 
 
-def dns_body(s, form=None, result=None, *, nodes=(), types=None, url="/admin/dns"):
+def dns_body(s, form=None, result=None, *, nodes=(), types=None, url="/admin/dns", servers=()):
     """DNS commun : sélection du nœud seulement si l'adaptateur la supporte.
 
     L'adaptateur conserve la résolution effective, la sélection d'un pair
@@ -359,15 +574,16 @@ def dns_body(s, form=None, result=None, *, nodes=(), types=None, url="/admin/dns
     fields+=select("Type","type",[(t,t) for t in types],form.get("type","A"))
     if nodes:
         fields+=select("Depuis","node",[(n,n) for n in nodes],form.get("node",nodes[0]))
-    fields+=input_("Serveur DNS (vide = résolveur du nœud)","server",form.get("server",""),required=False,maxlen=253)
+    fields+=('<label>Serveur DNS (vide = résolveur du nœud)<input name="server" value="'+h(form.get("server",""))+'" maxlength="253" list="dns-servers"></label>'
+             '<datalist id="dns-servers">'+''.join('<option value="'+h(x)+'"></option>' for x in (*servers,"doh-google","doh-cloudflare"))+'</datalist>')
     fields+='<label>Port<input name="port" type="number" min="1" max="65535" value="'+h(form.get("port") or 53)+'"></label>'
     fields+=select("Transport","transport",[("udp","UDP (TCP si tronqué)"),("tcp","TCP")],form.get("transport","udp"))
     fields+='<label class="cb"><input type="checkbox" name="recursive" value="1" '+('checked' if form.get("recursive","1")=="1" else '')+'> Demander la récursion</label>'
     body=card("Interroger un serveur DNS",paragraphs("Résolution depuis le nœud choisi. Serveur vide : résolveur du nœud ; doh-google ou doh-cloudflare : DNS sur HTTPS. Pour PTR, une adresse IP est acceptée.")+
-              action_form(s,url,fields,"Résoudre"))
+              screen_form(s,url,"",fields,"Résoudre",primary=True))
     if result:
         if result.get("error"):
-            return body+card("Erreur",'<div class="flash err">'+h(result["error"])+'</div>')
+            return screen(card("Erreur",'<div class="flash err">'+h(result["error"])+'</div>')+body)
         summary=[("Nom",result.get("name")),("Type",result.get("type")),("Serveur",result.get("server")),
                  ("Transport",result.get("transport")),("Code",result.get("rcode")),("Durée (ms)",result.get("elapsed"))]
         if result.get("node"): summary.insert(0,("Nœud",result["node"]))
@@ -379,7 +595,7 @@ def dns_body(s, form=None, result=None, *, nodes=(), types=None, url="/admin/dns
                 rows+="<h3>"+h(label)+"</h3>"+table(["Nom","Type","TTL","Valeur"],
                     [[h(r.get(k)) for k in ("name","type","ttl","value")] for r in result.get(key,[]) or []])
         body+=card("Résultat",rows)
-    return body
+    return screen(body)
 
 
 def sso_body(s, config, *, redirect_uri, has_secret, readers=False, cluster=False,

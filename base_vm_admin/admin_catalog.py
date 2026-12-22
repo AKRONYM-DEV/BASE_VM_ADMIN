@@ -67,7 +67,7 @@ FEATURES = (
     _feature("alerts", "Alertes", "E-mail, Teams, traps SNMP et capteur PRTG.", "notifications"),
     _feature("backups", "Sauvegardes et restauration", "Archives chiffrées, téléchargement, restauration.", "backup_crypto + storage adapter"),
     _feature("history", "Historique de configuration & audit", "Historique et journal des actions.", "history adapter"),
-    _feature("security", "Sécurité", "Protection des secrets, authentification et signature des versions.", "release_policy + security adapter"),
+    _feature("security", "Sécurité", "Protection des secrets et authentification.", "diagnostics + security adapter"),
     _feature("ssh", "SSH", "Inventaire et gestion des accès SSH.", "ssh_admin / sshkeys"),
     _feature("cortex", "Installation Cortex", "Installation de l'agent Cortex XDR.", "cortex"),
     _feature("dns", "Outil DNS", "Résolution DNS depuis la VM.", "dns_tool"),
@@ -103,7 +103,7 @@ _ROUTES = {
         "https":"/admin/https","network":"/admin/reseau","access":"/admin/access-https",
         "sso_logs":"/admin/sso/journal","sso":"/admin/sso","alerts":"/admin/alerts",
         "backups":"/admin/backups","history":"/admin/versions","security":"/admin/security",
-        "ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns",
+        "ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns","verify":"/admin/verify",
         "support":"/admin/support","updates":"/admin/updates","users":"/admin/password",
         "pki_admins":"/pki/administrateurs","acme_authorities":"/admin/acme",
         "vault":"/admin/coffre","audit":"/admin/audit","sync":"/admin/synchronisation","ha":"/admin/reseau#cluster",
@@ -118,7 +118,7 @@ _ROUTES = {
 }
 ROUTES = MappingProxyType({product:MappingProxyType(routes) for product,routes in _ROUTES.items()})
 ARP_READER = frozenset(("acm","alerts","history","security","cortex","dns","edl"))
-ACM_PASSIVE_LOCAL = frozenset(("network","alerts","security","ssh","cortex","support","updates","vault","audit","sync","ha"))
+ACM_PASSIVE_LOCAL = frozenset(("network","alerts","security","ssh","cortex","verify","support","updates","vault","audit","sync","ha"))
 # Documentation de ce qui manque réellement (pas de fausses routes).
 PARTIAL = MappingProxyType({
     "ARP":MappingProxyType({}),

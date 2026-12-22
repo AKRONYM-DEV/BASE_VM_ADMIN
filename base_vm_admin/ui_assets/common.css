@@ -76,5 +76,16 @@ section.admin-group { background:none; border:0; border-radius:0; padding:0; mar
 .admin-screen details > summary { cursor:pointer; color:var(--wine); font-weight:650; }
 .admin-screen details.ssh-remove { margin:4px 0 8px; }
 .admin-screen details.ssh-remove > summary { font-size:.84rem; }
+.admin-screen .card p.crit-text { color:var(--crit); }
+.admin-screen .card p.warn-text { color:var(--warn); }
+.admin-screen pre.code { max-height:360px; overflow:auto; margin:8px 0; padding:10px 12px; border:1px solid var(--line); border-radius:7px; background:var(--wine-hover); color:var(--ink); font-size:.8rem; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+.admin-screen dl.kv { display:grid; grid-template-columns:minmax(120px,max-content) minmax(0,1fr); gap:6px 18px; margin:0 0 14px; font-size:.9rem; }
+.admin-screen dl.kv dt { color:var(--muted); }
+.admin-screen dl.kv dd { margin:0; overflow-wrap:anywhere; }
+.admin-screen ul.checks-list { list-style:none; margin:0; padding:0; }
+.admin-screen ul.checks-list > li { padding:9px 0; border-bottom:1px solid var(--line); }
+.admin-screen ul.checks-list > li:last-child { border-bottom:0; }
+.admin-screen ul.checks-list details { margin:4px 0 0; }
+.admin-screen ul.checks-list summary { font-size:.84rem; }
 @media (max-width:1000px) { .admin-screen .cols { grid-template-columns:minmax(0,1fr); gap:0; } }
 @media (max-width:650px) { .admin-screen .card { padding:15px; } }

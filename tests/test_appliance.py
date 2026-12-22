@@ -42,8 +42,7 @@ class Kickstart(unittest.TestCase):
         ks = (APPLIANCE / 'akronym.ks').read_text(encoding='ascii')
         self.assertEqual(sorted(set(re.findall(r'@[A-Z0-9_]+@', ks))),
                          ['@ACM_BUNDLE_B64@', '@ACM_ORIGIN@', '@ACM_TAG@', '@ARP_BUNDLE_B64@', '@ARP_ORIGIN@',
-                          '@ARP_TAG@', '@BASE_TAG@', '@BASE_VERSION@', '@CHOIX_B64@', '@ROCKY_URL@', '@SERVICE_B64@',
-                          '@SIGNERS_B64@'])
+                          '@ARP_TAG@', '@BASE_TAG@', '@BASE_VERSION@', '@CHOIX_B64@', '@ROCKY_URL@', '@SERVICE_B64@'])
         self.assertIn('%onerror', ks)
         self.assertNotRegex(ks, r'(?m)^(rootpw|user)\b.*--(plaintext|iscrypted|password)')
         self.assertNotRegex(ks, r'(?m)^user\b')                  # compte créé selon le produit choisi
@@ -59,7 +58,7 @@ class Kickstart(unittest.TestCase):
             argv = ['kickstart.py', str(APPLIANCE / 'akronym.ks'), str(paths['ks.cfg']),
                     'https://dl.rockylinux.org/pub/rocky/10.3', 'v0.5.0', 'v0.28.5', 'git@github.com:A/REVERSE-PROXY.git',
                     str(paths['arp.bundle']), 'v0.27.0-beta.21', 'git@github.com:A/ACM.git', str(paths['acm.bundle']),
-                    str(paths['choix']), str(paths['service']), '0.6.0', '-']
+                    str(paths['choix']), str(paths['service']), '0.6.0']
             kickstart.main(argv)
             text = paths['ks.cfg'].read_text(encoding='ascii')
             self.assertNotRegex(text, r'@[A-Z0-9_]+@')
@@ -76,16 +75,12 @@ class Kickstart(unittest.TestCase):
         self.assertIn('ExecStart=/usr/local/sbin/akronym-choix-produit', service)
 
 
-    def test_direct_installer_help_and_required_signers(self):
+    def test_direct_installer_help(self):
         script = str(APPLIANCE / 'installer-rocky.sh')
         subprocess.run(('bash', '-n', script), check=True)
         help_result = subprocess.run(('bash', script, '--help'), capture_output=True, text=True, check=True)
-        self.assertIn('--signataires', help_result.stdout)
         self.assertIn('--produit', help_result.stdout)
-        missing = subprocess.run(('bash', script), capture_output=True, text=True)
-        self.assertNotEqual(missing.returncode, 0)
-        self.assertIn('--signataires', missing.stderr)
-
+        self.assertNotIn('signataires', help_result.stdout)
 
 
 class Ovf(unittest.TestCase):
@@ -170,7 +165,6 @@ class Choice(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
                 patch.object(self.choice.os, 'geteuid', return_value=0), \
-                patch.object(self.choice, 'trust_configured', return_value=True), \
                 patch.object(self.choice, 'check_direct_network'), \
                 patch.object(self.choice, 'read_ovf') as ovf, \
                 patch.object(self.choice, 'prepare_network') as network, \
@@ -193,19 +187,10 @@ class Choice(unittest.TestCase):
             product.assert_called_once_with(True, True, 'ARP')
             apply.assert_called_once_with('ARP', None, direct=True)
 
-    def test_direct_bootstrap_requires_trust_and_no_existing_account(self):
+    def test_direct_bootstrap_requires_no_existing_account(self):
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
                 patch.object(self.choice.os, 'geteuid', return_value=0), \
-                patch.object(self.choice, 'trust_configured', return_value=False), \
-                patch.object(self.choice, 'choose_web') as product:
-            with self.assertRaises(SystemExit):
-                self.choice.main(['--installation-directe', '--produit', 'ARP'])
-            product.assert_not_called()
-        with tempfile.TemporaryDirectory() as folder, \
-                patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
-                patch.object(self.choice.os, 'geteuid', return_value=0), \
-                patch.object(self.choice, 'trust_configured', return_value=True), \
                 patch.object(self.choice, 'check_direct_network'), \
                 patch.object(self.choice.pwd, 'getpwnam', return_value=object()), \
                 patch.object(self.choice, 'refresh_base'), \
@@ -218,7 +203,6 @@ class Choice(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
                 patch.object(self.choice.os, 'geteuid', return_value=0), \
-                patch.object(self.choice, 'trust_configured', return_value=True), \
                 patch.object(self.choice, 'check_direct_network'), \
                 patch.object(self.choice, 'refresh_base'), \
                 patch.object(self.choice.pwd, 'getpwnam', side_effect=KeyError), \
@@ -652,76 +636,56 @@ class Online(unittest.TestCase):
         self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
         self.assertNotIn('GIT_SSH_COMMAND', self.choice.git_env())
 
-    def test_release_signatures(self):
+    def test_release_tag_and_version(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             repo = root / 'repo'
             repo.mkdir()
-            key = root / 'signing'
-            other = root / 'untrusted'
-            for path in (key, other):
-                subprocess.run(('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(path)), check=True)
-            signer = root / 'signers'
-            # Même conversion publique que celle utilisée lors de la fabrication, pas de clé privée.
-            builder = load('kickstart')
-            signer.write_text(builder.signers(str(key.with_suffix('.pub'))))
-            self.assertNotIn('PRIVATE KEY', signer.read_text())
-            with self.assertRaises(ValueError):
-                builder.signers(str(key))
 
             def git(*args):
-                return subprocess.run(('git', '-C', str(repo), *args), check=True, capture_output=True, text=True)
+                return subprocess.run(('git', '-C', str(repo), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                                       '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', *args),
+                                      check=True, capture_output=True, text=True)
             git('init', '-q')
-            git('config', 'user.name', 'Test')
-            git('config', 'user.email', 'test@example.invalid')
-            git('config', 'gpg.format', 'ssh')
-            git('config', 'user.signingkey', str(key))
             (repo / 'VERSION').write_text('0.6.1\n')
-            (repo / 'catalogue').write_text('catalogue signé')
+            (repo / 'catalogue').write_text('catalogue')
             git('add', '.')
             git('commit', '-qm', 'version')
-            git('tag', '-s', '-m', 'release', 'v0.6.1')
-            git('tag', '-a', '-m', 'unsigned', 'v0.6.2')
-            git('tag', 'v0.6.4')
-            # Même signature sur un autre nom de ref : refus.
-            git('update-ref', 'refs/tags/v9.0.0', git('rev-parse', 'refs/tags/v0.6.1').stdout.strip())
-            git('config', 'user.signingkey', str(other))
-            git('tag', '-s', '-m', 'untrusted', 'v0.6.3')
-
+            git('tag', 'v0.6.1')
+            git('tag', '-a', '-m', 'autre version', 'v0.6.2')
             original = self.choice.git_env
             def env(key=None):
                 return dict(original(key), GIT_ALLOW_PROTOCOL='file')
-            with patch.object(self.choice, 'SIGNERS', signer), patch.object(self.choice, 'git_env', side_effect=env):
-                verified = self.choice.clone_verified(repo.as_uri(), 'v0.6.1', root / 'valid')
-                self.assertEqual((verified / 'catalogue').read_text(), 'catalogue signé')
-                for i, tag in enumerate(('v0.6.2', 'v0.6.3', 'v0.6.4', 'v9.0.0')):
-                    target = root / f'invalid{i}'
-                    with self.assertRaises(RuntimeError, msg=tag):
-                        self.choice.clone_verified(repo.as_uri(), tag, target)
-                    self.assertFalse((target / 'catalogue').exists(), tag)
+            with patch.object(self.choice, 'BASE_URL', repo.as_uri()), patch.object(self.choice, 'git_env', side_effect=env):
+                valid = self.choice.clone_verified(repo.as_uri(), 'v0.6.1', root / 'valid')
+                self.assertEqual((valid / 'catalogue').read_text(), 'catalogue')
+                git('tag', '-f', '-a', '-m', 'annotation', 'v0.6.1')
+                self.assertTrue((self.choice.clone_verified(repo.as_uri(), 'v0.6.1', root / 'annotated') / 'catalogue').exists())
+                with self.assertRaises(RuntimeError):
+                    self.choice.clone_verified(repo.as_uri(), 'v0.6.2', root / 'invalid')
+                self.assertFalse((root / 'invalid/catalogue').exists())
 
-    def test_pilot_never_applies_to_the_public_base_or_acm_stable(self):
-        for url in (self.choice.BASE_URL, 'git@github.com:AKRONYM-DEV/ACM.git',
-                    'git@github.com:OTHER/REVERSE-PROXY.git'):
+    def test_only_fixed_repositories(self):
+        for url in ('git@github.com:OTHER/REVERSE-PROXY.git', 'https://github.com/AKRONYM-DEV/AUTRE.git', '/srv/depot'):
             with patch.object(self.choice, 'git') as git:
                 with self.assertRaises(RuntimeError):
-                    self.choice.clone_verified(url, 'v1.0.0', Path('/unused'), key=Path('/key'), pilot=True)
+                    self.choice.clone_verified(url, 'v1.0.0', Path('/unused'), key=Path('/key'))
                 git.assert_not_called()
 
-    def test_pilot_confirmation_in_catalogue(self):
+    def test_online_version_is_confirmed_after_test(self):
         with tempfile.TemporaryDirectory() as folder:
             p = Path(folder)
             with patch.object(self.choice, 'CONFIG', p), patch.object(self.choice, 'KNOWN_HOSTS', p/'known_hosts'), \
                     patch.object(self.choice, 'deploy_key', return_value=(p/'key', 'ssh-ed25519 test')), \
                     patch.object(self.choice, 'latest_tag', return_value='v0.3.3'):
                 page = self.choice.catalogue_page(True, False)
-                content, chosen = page({'action':'test','product':'AKROSOC','channel':'stable','pilot':'yes'}, 'code')
-                self.assertIn('confirm_pilot', content)
-                self.assertIsNone(chosen)
                 with self.assertRaises(ValueError):
                     page({'action':'confirm-online','product':'AKROSOC'}, 'code')
-                _, chosen = page({'action':'confirm-online','product':'AKROSOC','confirm_pilot':'yes'}, 'code')
-                self.assertEqual(chosen, {'product':'AKROSOC','tag':'v0.3.3','pilot':True})
+                content, chosen = page({'action':'test','product':'AKROSOC','channel':'stable'}, 'code')
+                self.assertIn('v0.3.3', content)
+                self.assertIsNone(chosen)
+                _, chosen = page({'action':'confirm-online','product':'AKROSOC'}, 'code')
+                self.assertEqual(chosen, {'product':'AKROSOC','tag':'v0.3.3'})
 
     def test_failed_base_lookup_keeps_embedded_catalogue(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -757,7 +721,6 @@ class Online(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(self.choice, 'DONE', Path(folder) / 'produit'), \
                 patch.object(self.choice.os, 'geteuid', return_value=0), \
-                patch.object(self.choice, 'trust_configured', return_value=True), \
                 patch.object(self.choice, 'read_ovf', return_value=Choice.env(self, 'ACM')), \
                 patch.object(self.choice, 'prepare_network', return_value=True), \
                 patch.object(self.choice, 'refresh_base'), \
@@ -891,10 +854,10 @@ class Online(unittest.TestCase):
                 return '', {'product':'ARP','tag':'v1.0.0'}
             return self.choice.web_form(csrf, '<button>Confirmer</button>', 'confirm-online'), None
         def fail_then_succeed(*args, report):
-            report('Vérification du tag signé')
+            report('Vérification du tag')
             if not first.is_set():
                 first.wait(3)
-                raise RuntimeError('signature invalide')
+                raise RuntimeError('version invalide')
             report('Kit vérifié')
         result = {}
         with patch.object(self.choice, 'catalogue_page', return_value=catalogue), \
@@ -924,7 +887,7 @@ class Online(unittest.TestCase):
                     self.assertEqual(prepare.call_count,1)
                     first.set(); flow.job.thread.join(3)
                     _, body, _ = request(cookie=cookie)
-                    self.assertIn('signature invalide',body); self.assertIn('Réessayer',body); self.assertFalse(result)
+                    self.assertIn('version invalide',body); self.assertIn('Réessayer',body); self.assertFalse(result)
                     request({'csrf':csrf,'action':'retry-kit'},cookie=cookie); flow.job.thread.join(3)
                     _, body, _ = request(cookie=cookie); self.assertIn('Kit vérifié',body)
                     self.assertIn('Continuer',body); self.assertFalse(result)
@@ -989,23 +952,6 @@ class Online(unittest.TestCase):
             self.assertLess(window(),2000)
             callback.active.return_value=True;self.assertGreater(window(),2000)
             callback.active.return_value=False;self.assertGreater(window(),2000)
-
-    def test_publish_signed_tag_without_overwriting_other_ref(self):
-        with tempfile.TemporaryDirectory() as d:
-            root=Path(d);remote=root/'remote.git';repo=root/'repo';key=root/'signing'
-            subprocess.run(('git','init','--bare','-q',str(remote)),check=True)
-            subprocess.run(('git','init','-q','-b','main',str(repo)),check=True)
-            subprocess.run(('ssh-keygen','-q','-t','ed25519','-N','','-f',str(key)),check=True)
-            def git(*args): return subprocess.check_output(('git','-C',str(repo),*args),text=True).strip()
-            git('config','user.name','Test');git('config','user.email','test@example.invalid')
-            (repo/'VERSION').write_text('0.7.2\n');git('add','VERSION');git('commit','-qm','release');commit=git('rev-parse','HEAD')
-            git('remote','add','origin',str(remote));git('push','-q','origin','main');git('tag','v0.7.2');git('push','-q','origin','v0.7.2')
-            script=str(APPLIANCE/'publier-tag.sh')
-            cmd=('bash',script,str(repo),'v0.7.2',commit,str(key))
-            self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
-            subprocess.run((*cmd,'--replace-lightweight'),check=True,capture_output=True)
-            self.assertEqual(git('cat-file','-t','refs/tags/v0.7.2'),'tag')
-            self.assertNotEqual(subprocess.run((*cmd,'--replace-lightweight'),capture_output=True).returncode,0)
 
     def test_private_deploy_key_reused(self):
         with tempfile.TemporaryDirectory() as folder:

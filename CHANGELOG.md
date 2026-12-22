@@ -2,11 +2,18 @@
 
 ## 0.7.8
 
+- **Signature des versions supprimée** partout (socle, produits, OVA, installateur Rocky), ainsi que les modes
+  Production / Pilote et `publier-tag.sh`. Restent contrôlés : dépôt AKRONYM officiel, clé d'hôte GitHub épinglée et
+  `VERSION` identique au tag. Les OVA antérieures exigent encore une signature : les reconstruire.
+- Écran Sécurité commun (`security_body`).
 - Menu Administration groupé par domaine (Certificats, Comptes et connexion, Haute disponibilité, Maintenance, Réseau,
   Sécurité, Supervision et journaux), domaines et fonctions par ordre alphabétique, identique dans tous les produits.
 - Écran SSH unique : mêmes blocs, même ordre et mêmes textes pour ACM, ARP et AkroSOC, d'après l'écran ARP. Un ou deux
   nœuds, transmission au pair ACM, confirmation d'identité du produit et téléchargement unique de la clé générée.
   `ssh_body(nodes, s, ...)` remplace `ssh_body(st, s)` et `ssh_forms`.
+- Écrans Cortex, Support et diagnostic, Contrôle de l'installation et Outil DNS uniques pour les trois produits
+  (`cortex_body`, `support_body`, `verify_body`, `dns_body`) : un ou deux nœuds, pair ACM, recette ARP. « Contrôle de
+  l'installation » est désormais présent dans ACM.
 - Style `.admin-screen` : rendu identique des écrans communs, y compris dans ACM qui a sa propre feuille de style.
 
 ## 0.7.7

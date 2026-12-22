@@ -12,7 +12,7 @@ from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 NETWORK = (
-    ('vm.catalogue', 'Produit', 'Catalogue', 'Automatique : socle et produits GitHub si les signataires sont configurés. Hors ligne : kits embarqués seulement.',
+    ('vm.catalogue', 'Produit', 'Catalogue', 'Automatique : socle et produits GitHub si Internet répond. Hors ligne : kits embarqués seulement.',
      ('Automatique', 'Hors ligne')),
     ('vm.hostname', 'Réseau', 'Nom d’hôte', 'Nom court de la VM, par exemple reverse01 ou acm-01.', None),
     ('vm.ip', 'Réseau', 'Adresse IPv4 (CIDR)', 'Adresse fixe privée et masque, par exemple 10.0.0.11/24.', None),
