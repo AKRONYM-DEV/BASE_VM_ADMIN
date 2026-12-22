@@ -297,8 +297,9 @@ def ssh_body(nodes, s, *, product, config_file, url="/admin/ssh", submit=None, d
     tested = ('<label class="cb"><input type="checkbox" name="tested"' + (" required" if tested_required else "")
               + "> J’ai testé la connexion par clé " + where + "</label>")
     hardened = [bool(inv.get("hardening")) for _, inv in nodes if not (inv.get("error") and not inv.get("accounts"))]
-    controls = "" if hardened and all(hardened) else post("harden-on", tested, "Activer « Clé uniquement »", primary=True,
-                                                          ask="Interdire root et les mots de passe en SSH")
+    # Avec un pair, son état n'est pas connu ici : les deux actions restent proposées.
+    controls = "" if hardened and all(hardened) and not peer else post("harden-on", tested, "Activer « Clé uniquement »", primary=True,
+                                                                       ask="Interdire root et les mots de passe en SSH")
     if any(hardened) or peer:
         controls += post("harden-off", "", "Réautoriser les mots de passe", ask="Réautoriser les mots de passe en SSH")
     body += ('<div class="cols"><section class="card"><h2>1. Clé de connexion d’un administrateur</h2><p class="muted">'

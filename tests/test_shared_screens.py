@@ -80,6 +80,8 @@ class SshScreen(unittest.TestCase):
         self.assertIn("&lt;panne&gt;", body)
         self.assertNotIn('value="harden-on"', body)
         self.assertIn('value="harden-off"', body)
+        # Nœud local durci, pair d'état inconnu : l'activation sur le pair reste possible.
+        self.assertIn('value="harden-on"', render([("a", {**INVENTORY, "hardening": True})], peer="acm02"))
         mixed = render([("a", {**INVENTORY, "hardening": True}), ("b", INVENTORY)])
         self.assertIn('value="harden-on"', mixed)
         self.assertIn('value="harden-off"', mixed)
