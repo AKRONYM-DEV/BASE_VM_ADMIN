@@ -5,6 +5,7 @@ La présence dans le menu ne dispense pas de contrôler session, rôle, CSRF,
 réauthentification, configuration HA et autorisation root dans chaque handler.
 Les routes historiques restent stables pour éviter toute régression.
 """
+import unicodedata
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Optional
@@ -34,6 +35,25 @@ def _feature(key, label, description, engine, products=None, cluster_only=False,
                    frozenset(products) if products is not None else None,cluster_only,frozenset(excluded))
 
 
+# Domaines du menu Administration : une fonction appartient à un seul domaine.
+# Domaines et fonctions sont affichés par ordre alphabétique, partout pareil.
+GROUPS = MappingProxyType({
+    "certificats": ("Certificats", ("https", "acm", "acme_authorities", "pki_admins")),
+    "comptes": ("Comptes et connexion", ("users", "sso", "sso_logs")),
+    "ha": ("Haute disponibilité", ("ha", "sync")),
+    "maintenance": ("Maintenance", ("backups", "verify", "support", "updates")),
+    "reseau": ("Réseau", ("access", "dns", "network")),
+    "securite": ("Sécurité", ("security", "ssh", "cortex", "edl", "vault")),
+    "supervision": ("Supervision et journaux", ("alerts", "akrosoc", "history", "audit")),
+})
+
+
+def sort_key(label):
+    """Ordre alphabétique français : sans tenir compte des accents ni de la casse."""
+    text = unicodedata.normalize("NFKD", label)
+    return "".join(c for c in text if not unicodedata.combining(c)).casefold()
+
+
 # Chaque menu (y compris les extensions historiques) est déclaré UNE fois.
 # Les moteurs communs sont importés explicitement par les adaptateurs, jamais
 # dynamiquement à partir d'une URL, d'un fichier utilisateur ou d'un formulaire.
@@ -47,7 +67,7 @@ FEATURES = (
     _feature("alerts", "Alertes", "E-mail, Teams, traps SNMP et capteur PRTG.", "notifications"),
     _feature("backups", "Sauvegardes et restauration", "Archives chiffrées, téléchargement, restauration.", "backup_crypto + storage adapter"),
     _feature("history", "Historique de configuration & audit", "Historique et journal des actions.", "history adapter"),
-    _feature("security", "Sécurité", "Protection des secrets, authentification et signature des versions.", "release_policy + security adapter"),
+    _feature("security", "Sécurité", "Protection des secrets et authentification.", "diagnostics + security adapter"),
     _feature("ssh", "SSH", "Inventaire et gestion des accès SSH.", "ssh_admin / sshkeys"),
     _feature("cortex", "Installation Cortex", "Installation de l'agent Cortex XDR.", "cortex"),
     _feature("dns", "Outil DNS", "Résolution DNS depuis la VM.", "dns_tool"),
@@ -83,7 +103,7 @@ _ROUTES = {
         "https":"/admin/https","network":"/admin/reseau","access":"/admin/access-https",
         "sso_logs":"/admin/sso/journal","sso":"/admin/sso","alerts":"/admin/alerts",
         "backups":"/admin/backups","history":"/admin/versions","security":"/admin/security",
-        "ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns",
+        "ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns","verify":"/admin/verify",
         "support":"/admin/support","updates":"/admin/updates","users":"/admin/password",
         "pki_admins":"/pki/administrateurs","acme_authorities":"/admin/acme",
         "vault":"/admin/coffre","audit":"/admin/audit","sync":"/admin/synchronisation","ha":"/admin/reseau#cluster",
@@ -98,7 +118,7 @@ _ROUTES = {
 }
 ROUTES = MappingProxyType({product:MappingProxyType(routes) for product,routes in _ROUTES.items()})
 ARP_READER = frozenset(("acm","alerts","history","security","cortex","dns","edl"))
-ACM_PASSIVE_LOCAL = frozenset(("network","alerts","security","ssh","cortex","support","updates","vault","audit","sync","ha"))
+ACM_PASSIVE_LOCAL = frozenset(("network","alerts","security","ssh","cortex","verify","support","updates","vault","audit","sync","ha"))
 # Documentation de ce qui manque réellement (pas de fausses routes).
 PARTIAL = MappingProxyType({
     "ARP":MappingProxyType({}),
@@ -147,6 +167,17 @@ def entries(product, *, role="admin", cluster=False, include_missing=False):
     return tuple(result)
 
 
+def grouped(product, **options):
+    """((titre du domaine, (Entry, ...)), ...) : domaines vides omis, ordre alphabétique."""
+    profile = {entry.item.key: entry for entry in entries(product, **options)}
+    result = []
+    for title, keys in GROUPS.values():
+        found = sorted((profile[key] for key in keys if key in profile), key=lambda e: sort_key(e.item.label))
+        if found:
+            result.append((title, tuple(found)))
+    return tuple(sorted(result, key=lambda group: sort_key(group[0])))
+
+
 def route_map(product, **options):
     return {entry.item.key:entry.route for entry in entries(product,**options) if entry.route}
 
@@ -162,6 +193,9 @@ def passive_states(product, *, cluster=False):
 def validate_catalog():
     if len(BY_KEY)!=len(FEATURES):
         raise ValueError("Clé d'administration en double.")
+    placed=[key for _,keys in GROUPS.values() for key in keys]
+    if sorted(placed)!=sorted(BY_KEY):
+        raise ValueError("Chaque fonction doit appartenir à un seul domaine du menu.")
     for product,routes in ROUTES.items():
         seen=set()
         for key,path in routes.items():

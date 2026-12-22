@@ -18,7 +18,6 @@
 #   --methode M          libvirt (virt-install, Rocky/Fedora/Cockpit) ou qemu (Debian/Proxmox) ; defaut : detectee
 #   --arp-origine URL    depot des mises a jour d'ARP depuis l'interface (defaut : origine du clone ARP)
 #   --acm-origine URL    idem pour ACM
-#   --signataires FICHIER  cles publiques SSH de signature (une par ligne) ; active GitHub au premier boot
 #   --rocky URL          depots Rocky 10.3 (defaut : https://dl.rockylinux.org/pub/rocky/10.3)
 #   --ovmf-code FICHIER  micrologiciel UEFI pour la methode qemu (detecte)
 #   --ovmf-vars FICHIER  variables UEFI modeles pour la methode qemu (detecte)
@@ -27,7 +26,7 @@
 # Hote Rocky/Fedora : dnf install virt-install libvirt-daemon-kvm qemu-img xorriso edk2-ovmf git openssh-clients
 # Hote Debian/Proxmox : apt install qemu-system-x86 qemu-utils ovmf xorriso git openssh-client
 # Il faut aussi /dev/kvm et un acces Internet (depots Rocky, GitHub pour OpenBao, PyPI).
-# Sans --signataires, installation entierement hors ligne chez le client.
+# Premier demarrage : catalogue GitHub si Internet repond, kits embarques sinon.
 set -Eeuo pipefail
 umask 022
 
@@ -35,7 +34,7 @@ BASE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 readonly BASE
 ISO='' OUT=$PWD/sortie-ova ROCKY=https://dl.rockylinux.org/pub/rocky/10.3
 ARP_REPO='' ARP_TAG='' ARP_ORIGIN='' ACM_REPO='' ACM_TAG='' ACM_ORIGIN=''
-OVMF_CODE='' OVMF_VARS='' KEEP=0 METHOD='' WORKROOT='' SIGNERS='-'
+OVMF_CODE='' OVMF_VARS='' KEEP=0 METHOD='' WORKROOT=''
 # Disques dimensionnes pour ACM (le plus exigeant) ; allocation dynamique dans vSphere.
 readonly SYSTEM_GIB=40 BACKUP_GIB=20 TIMEOUT_MINUTES=180
 
@@ -44,7 +43,7 @@ log() { printf '\n[OVA] %s\n' "$*"; }
 
 while (($#)); do
     case $1 in
-        --help|-h) sed -n '2,29p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        --help|-h) sed -n '2,28p' "${BASH_SOURCE[0]}"; exit 0 ;;
         --iso) ISO=$(realpath -e -- "${2:?}") || die "ISO introuvable : $2"; shift ;;
         --arp) ARP_REPO=$(realpath -e -- "${2:?}") || die "Clone ARP introuvable : $2"; shift ;;
         --acm) ACM_REPO=$(realpath -e -- "${2:?}") || die "Clone ACM introuvable : $2"; shift ;;
@@ -53,7 +52,6 @@ while (($#)); do
         --arp-origine) ARP_ORIGIN=${2:?}; shift ;;
         --acm-origine) ACM_ORIGIN=${2:?}; shift ;;
         --sortie) OUT=$(realpath -m -- "${2:?}"); shift ;;
-        --signataires) SIGNERS=$(realpath -e -- "${2:?}") || die "Signataires introuvables."; shift ;;
         --rocky) ROCKY=${2%/}; shift ;;
         --ovmf-code) OVMF_CODE=$(realpath -e -- "${2:?}"); shift ;;
         --ovmf-vars) OVMF_VARS=$(realpath -e -- "${2:?}"); shift ;;
@@ -156,7 +154,7 @@ git -C "$ARP_REPO" show "$ARP_TAG:appliance/ovf.py" > "$WORK/arp-ovf.py"
 git -C "$ACM_REPO" show "$ACM_TAG:appliance/ovf.py" > "$WORK/acm-ovf.py"
 python3 -I "$BASE/appliance/kickstart.py" "$BASE/appliance/akronym.ks" "$WORK/oem/ks.cfg" "$ROCKY" "$BASE_TAG" \
     "$ARP_TAG" "$ARP_ORIGIN" "$WORK/arp.bundle" "$ACM_TAG" "$ACM_ORIGIN" "$WORK/acm.bundle" \
-    "$BASE/appliance/choix-produit.py" "$BASE/appliance/akronym-premier-demarrage.service" "$BASE_VERSION" "$SIGNERS"
+    "$BASE/appliance/choix-produit.py" "$BASE/appliance/akronym-premier-demarrage.service" "$BASE_VERSION"
 rm -f -- "$WORK/arp.bundle" "$WORK/acm.bundle"
 qemu-img create -q -f qcow2 "$WORK/systeme.qcow2" "${SYSTEM_GIB}G"
 qemu-img create -q -f qcow2 "$WORK/sauvegardes.qcow2" "${BACKUP_GIB}G"

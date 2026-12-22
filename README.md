@@ -20,7 +20,7 @@ Python 3.9+, bibliothèque standard uniquement ; `ssh-keygen` (openssh), `dnf`, 
 
 ## Intégration dans un produit
 
-Copie figée par version (pas de sous-module ni de paquet) : la release du produit embarque et signe le code du
+Copie figée par version (pas de sous-module ni de paquet) : la release du produit embarque le code du
 socle, et l'OVA fonctionne hors ligne. Voir [docs/integration.md](docs/integration.md).
 
 ## Versions
@@ -29,13 +29,13 @@ Une étiquette `vX.Y.Z` par version ; [CHANGELOG.md](CHANGELOG.md).
 
 ## Appliance commune
 
-`appliance/` fabrique une OVA unique (choix du produit dans le navigateur après actualisation du catalogue signé, un seul par VM, sans
-Internet chez le client). Avec des clés publiques de signature embarquées, le premier démarrage actualise le
-catalogue depuis BASE_VM_ADMIN public, puis propose une release signée du dépôt privé choisi (clé SSH de
+`appliance/` fabrique une OVA unique (choix du produit dans le navigateur après actualisation du catalogue, un seul par VM, sans
+Internet chez le client). Avec Internet, le premier démarrage actualise le
+catalogue depuis BASE_VM_ADMIN public, puis propose une release du dépôt privé choisi (clé SSH de
 déploiement propre à la VM). Pas de jeton GitHub embarqué. Voir [docs/appliance.md](docs/appliance.md).
 
 Sur une Rocky Linux 10 x86_64 neuve (Proxmox, KVM, Hyper-V, physique…), utiliser
-`appliance/installer-rocky.sh --signataires FICHIER` depuis une release authentifiée : même catalogue,
+`appliance/installer-rocky.sh` : même catalogue,
 mêmes clés de déploiement, sans OVA ni outils VMware, avec choix facultatif d’un disque de sauvegarde. En réinstallation, l’ancien disque ARP/ACM peut être détecté, consulté en lecture seule et remonté sans formatage (OVA ou Rocky). Voir [installation directe](docs/appliance.md#installation-directe-sur-rocky-linux).
 
-Depuis 0.7.0, le catalogue web propose aussi AkroSOC en ligne (kit signé 0.2.0+). Les anciennes OVA 0.6.0 signées peuvent charger ce catalogue sans reconstruction.
+Depuis 0.7.0, le catalogue web propose aussi AkroSOC en ligne. Les versions ne sont plus signées depuis 0.7.8 : reconstruire les OVA plus anciennes.

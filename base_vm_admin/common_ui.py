@@ -63,7 +63,7 @@ def admin_tiles(routes, *, states=None, descriptions=None, extra=(), show_unavai
 
 def product_admin_tiles(product, *, role="admin", cluster=False, states=None, route_states=None,
                         descriptions=None, annotations=None, include_missing=False, passive=False):
-    """Affichage du catalogue canonique, sans liste de tuiles dans les produits.
+    """Affichage du catalogue canonique, groupé par domaine, sans liste de tuiles dans les produits.
 
     Les états dynamiques et les fragments HA sont fournis par les adaptateurs.
     Les menus inutiles ou non raccordés sont masqués par défaut.
@@ -76,8 +76,11 @@ def product_admin_tiles(product, *, role="admin", cluster=False, states=None, ro
     if route_states:
         state.update({key:route_states[path] for key,path in routes.items() if route_states.get(path)})
     state.update(states or {})
-    return admin_tiles(routes,states=state,descriptions=descriptions,annotations=annotations,
-                       items=tuple(entry.item for entry in profile),show_unavailable=include_missing)
+    groups=admin_catalog.grouped(product,role=role,cluster=cluster,include_missing=include_missing)
+    return "".join(f'<section class="admin-group"><h2>{h(title)}</h2>'
+                   + admin_tiles(routes,states=state,descriptions=descriptions,annotations=annotations,
+                                 items=tuple(entry.item for entry in found),show_unavailable=include_missing)
+                   + '</section>' for title,found in groups)
 
 def navigation(sections, active=None, *, label="Navigation"):
     items = []

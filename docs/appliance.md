@@ -6,7 +6,7 @@ l'étiquette) sont dans l'image. Le produit est choisi au déploiement ; **un se
 ARP est exposé (DMZ), ACM détient l'autorité de certification et les clés privées (réseau interne).
 À partir de 0.6.0, l'OVA peut également découvrir les futurs produits au premier démarrage et télécharger une
 version publiée depuis le dépôt privé du produit. Le catalogue est le sélecteur de la dernière release stable
-signée du dépôt public BASE_VM_ADMIN ; le socle n'écrase pas l'ancien sélecteur embarqué.
+du dépôt public BASE_VM_ADMIN ; le socle n'écrase pas l'ancien sélecteur embarqué.
 
 Sur un autre hyperviseur (KVM, Proxmox, Hyper-V…) ou un serveur physique, installer Rocky Linux 10 x86_64
 (10.3 recommandé), puis utiliser l'[installateur universel Rocky](#installation-directe-sur-rocky-linux).
@@ -40,44 +40,14 @@ produit, puis écrit `sortie-ova/akronym-appliance-arpX-acmY.ova` et son emprein
 Mêmes options que les OVA de chaque produit (`--sortie`, `--garder`, `--rocky`, `--methode`, `--travail`), plus
 `--arp-origine` / `--acm-origine` (dépôts des mises à jour ; défaut : origine des clones).
 
-### Activer le catalogue et les téléchargements GitHub
+### Catalogue et téléchargements GitHub
 
-La fabrication actuelle conserve toujours les kits ARP et ACM. Pour activer les téléchargements au premier
-boot, préparer une **clé SSH de signature des releases**, distincte des clés de déploiement des VM. Elle reste
-sur le poste de publication AKRONYM, jamais dans l'OVA ou GitHub (seule sa partie publique est embarquée).
-Par exemple, une fois :
+Le premier démarrage interroge toujours GitHub quand Internet répond, sinon il utilise les kits embarqués. Choisir
+« Hors ligne » dans la propriété Catalogue pour ne jamais l'interroger. Les versions ne sont pas signées :
+le sélecteur n'accepte que les dépôts AKRONYM fixés dans le code, avec la clé d'hôte GitHub épinglée, et
+vérifie que `VERSION` est identique au tag.
 
-```bash
-ssh-keygen -t ed25519 -C akronym-release -f ~/.ssh/akronym-release-signing
-```
-
-Conserver une sauvegarde protégée de cette clé. Dans chaque dépôt (BASE_VM_ADMIN, REVERSE-PROXY, ACM et futurs
-produits), configurer Git pour signer les nouveaux tags. Exemple pour BASE_VM_ADMIN :
-
-```bash
-git -C BASE_VM_ADMIN config gpg.format ssh
-git -C BASE_VM_ADMIN config user.signingkey "$HOME/.ssh/akronym-release-signing"
-git -C BASE_VM_ADMIN tag -s v0.6.0 -m "BASE_VM_ADMIN 0.6.0"
-git -C BASE_VM_ADMIN push origin refs/tags/v0.6.0
-```
-
-Créer le tag sur le commit validé dont `VERSION` vaut exactement `0.6.0` ; ne jamais recréer/modifier un tag déjà
-publié. Procéder de même pour les futures releases de chaque produit, y compris les tags bêta si souhaité.
-Un tag léger, non signé, signé par une clé inconnue, ou dont `VERSION` diffère est refusé pour l'installation
-en ligne. Le dernier tag stable (ou bêta si demandé pour le produit) est proposé ; une release non valide n'est
-pas exécutée, même si le serveur est accessible.
-
-Ajouter à la commande de fabrication :
-
-```bash
---signataires "$HOME/.ssh/akronym-release-signing.pub"
-```
-
-Le fichier peut contenir plusieurs clés publiques SSH, une par ligne (rotation planifiée). **Sans cette
-option, l'OVA fonctionne comme en 0.5.0, exclusivement avec les kits embarqués.** Ne pas placer dans ce fichier
-la clé privée, ni une clé de déploiement. Une OVA déjà fabriquée sans ce mécanisme doit être reconstruite une
-fois ; les suivantes pourront charger le nouveau catalogue sans reconstruction, dans la limite de la
-compatibilité de Rocky Linux, du matériel virtuel et des signataires embarqués.
+Les OVA fabriquées avant le socle 0.7.8 exigent des versions signées : elles doivent être reconstruites.
 
 ## 2. Déployer
 
@@ -89,19 +59,17 @@ recommandé pour ARP et requis pour ACM en déverrouillage automatique. ESXi seu
 ## 3. Premier démarrage
 
 1. **Réseau et catalogue** : DHCP ou IPv4 statique OVF/console. En mode automatique, recherche du dernier tag
-   stable de BASE_VM_ADMIN sur GitHub public, vérification de sa signature et exécution de son sélecteur.
-   Pas de `git pull main` en root. Une OVA 0.6.0 créée avec les mêmes signataires charge le nouveau catalogue
-   dès la publication de la release signée `v0.7.0`, sans reconstruction. Sans réseau Internet, secours embarqué ;
-   si l’OVA est ancienne et ne peut pas récupérer la 0.7.0, l’ancien sélecteur console reste disponible.
+   stable de BASE_VM_ADMIN sur GitHub public, contrôle de VERSION et exécution de son sélecteur.
+   Pas de `git pull main` en root. Sans réseau Internet, secours embarqué.
 2. **Choix du produit dans le navigateur** : ouvrir l’adresse `https://IP_VM:9443/` affichée en console, vérifier
    l’empreinte du certificat temporaire, saisir le code court `XXXX-XXXX`, comme dans ARP/ACM (majuscules ou minuscules, tiret facultatif).
    Une session HTTPS protégée évite de ressaisir le code ; 20 tentatives au maximum. Filtre IPv4/CIDR administrateur facultatif ;
-   expiration à 30 minutes d’inactivité (jusqu’à trois heures pour les tâches longues). Choisir ARP, ACM, AkroSOC ou un futur produit du catalogue signé. Un ancien `vm.role`
+   expiration à 30 minutes d’inactivité (jusqu’à trois heures pour les tâches longues). Choisir ARP, ACM, AkroSOC ou un futur produit du catalogue. Un ancien `vm.role`
    ou `--produit` ne fait que présélectionner : confirmation web obligatoire.
 3. **Clé GitHub par VM** : choisir GitHub et le canal, copier la clé publique affichée et la déclarer dans
    **Settings > Deploy keys > Add deploy key**, sans Allow write access. Tester l’accès dans le navigateur.
    La clé privée reste dans `/root/.ssh/` (`arp_deploy`, `acm_deploy`, `akrosoc_deploy`).
-4. **Préparation du kit** : confirmer la version proposée. La signature et VERSION sont vérifiées avant
+4. **Préparation du kit** : confirmer la version proposée. VERSION est vérifiée avant
    exécution du kit ; suivi automatique et diagnostic dans le navigateur, bouton Réessayer sans nouveau code. Aucun formatage ni nettoyage
    avant que le kit soit prêt. ARP/ACM peuvent aussi utiliser leur kit embarqué, sur confirmation.
 5. **ARP/ACM** : poursuivre sur console locale pour la préparation ou restauration du disque, puis dans
@@ -109,14 +77,13 @@ recommandé pour ARP et requis pour ACM en déverrouillage automatique. ESXi seu
    **AkroSOC** : aucun disque supplémentaire modifié ; poursuivre dans la même session web,
    saisir le FQDN, les deux mots de passe et les IPv4/CIDR d’administration et des collecteurs ARP.
    Suivi des étapes et erreurs dans le navigateur ; aucun écrasement d’installation partielle.
-   AkroSOC nécessite une release signée 0.2.1+ et l’accès aux dépôts Rocky/PyPI ; il sera accessible sur 8443.
+   AkroSOC nécessite une release 0.2.1+ et l’accès aux dépôts Rocky/PyPI ; il sera accessible sur 8443.
    La restauration complète et les mises à jour intégrées d’AkroSOC restent à développer.
 
 
 La clé de déploiement n'expire pas automatiquement et donne accès en lecture au code du dépôt. Supprimer sa
 déclaration GitHub à la décommission de la VM ou en cas de compromission. En cluster, une clé par nœud.
-La signature du premier démarrage ne remplace pas les mécanismes de vérification des mises à jour des produits
-après installation (à configurer dans chaque produit). Le port SSH 22 et l'accès aux dépendances peuvent
+Le port SSH 22 et l'accès aux dépendances peuvent
 être indisponibles chez certains clients ; l'installation hors ligne reste alors le secours.
 
 Le choix est définitif pour la VM (`/etc/akronym-appliance/produit`). Pour l'autre produit : redéployer l'OVA.
@@ -133,37 +100,24 @@ coffre. Ce script n'est pas destiné aux conteneurs ni aux installations de prod
 
 Le point d'entrée est `appliance/installer-rocky.sh`. Le script installe les dépendances communes (dont
 Git, Python, OpenSSH et createrepo_c), installe le sélecteur commun, consulte la dernière release stable
-signée du catalogue public, puis lance **le même parcours de sélection et de clé GitHub** que l'OVA. Il
+du catalogue public, puis lance **le même parcours de sélection et de clé GitHub** que l'OVA. Il
 télécharge le kit du produit privé sélectionné ; il n'existe pas de kit de secours embarqué sur une Rocky
 neuve. Le réseau actuel sert au téléchargement, sans reconfiguration DHCP ou OVF par le socle.
 
-### Récupérer le script en vérifiant sa provenance
+### Lancer l'installateur
 
-Depuis AKRONYM, communiquer à l'opérateur la **clé publique de signature** par un canal de confiance
-indépendant du téléchargement. Ne copier aucune clé privée de signature sur la VM.
-Par exemple, placer la clé publique dans `~/akronym-release-signing.pub`, puis, une fois la version 0.6.0
-publiée avec un tag SSH signé, depuis la console de la nouvelle Rocky :
+Depuis la console de la nouvelle Rocky (remplacer `v0.7.8` par la dernière version publiée) :
 
 ```bash
-sudo dnf -y install git openssh-clients
-(
-    set -e
-    git clone --no-checkout https://github.com/AKRONYM-DEV/BASE_VM_ADMIN.git BASE_VM_ADMIN
-    SIGNERS=$(mktemp)
-    trap 'rm -f -- "$SIGNERS"' EXIT
-    awk 'NF && $1 !~ /^#/ {printf "akronym namespaces=\"git\" %s %s\n", $1, $2}' "$HOME/akronym-release-signing.pub" > "$SIGNERS"
-    test -s "$SIGNERS"
-    git -C BASE_VM_ADMIN -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-tag refs/tags/v0.6.0
-    git -C BASE_VM_ADMIN checkout --detach refs/tags/v0.6.0
-    sudo bash BASE_VM_ADMIN/appliance/installer-rocky.sh --signataires "$HOME/akronym-release-signing.pub"
-)
+sudo dnf -y install git
+git clone --branch v0.7.8 https://github.com/AKRONYM-DEV/BASE_VM_ADMIN.git
+sudo bash BASE_VM_ADMIN/appliance/installer-rocky.sh
 ```
 
-Le tag 0.6.0 est le point d'entrée initial ; le sélecteur pourra charger une version signée du socle
-plus récente au lancement. Ne pas exécuter directement un script téléchargé depuis la branche main.
+Le sélecteur charge une version plus récente du socle si elle existe. Ne pas exécuter la branche main.
 Le paramètre facultatif `--produit ARP` (`--produit ACM`, etc.) présélectionne le produit.
 Sélectionner le canal stable ou bêta, déclarer la clé publique de déploiement sur le dépôt privé
-correspondant et confirmer le téléchargement. La signature de la release du produit reste obligatoire.
+correspondant et confirmer le téléchargement.
 
 ### Assistant final, réseau et sauvegardes
 
@@ -264,23 +218,10 @@ sous AKRONYM-DEV, son dossier de kit sous /opt, le sous-dossier de clonage, sa c
 de sauvegarde, son service, le chemin de son assistant (`assistant`) et ses fichiers d'assistant. Le dépôt produit contient `VERSION` et
 `appliance/kit.sh DOSSIER_HORS_LIGNE installer` qui prépare les dépendances et installe son assistant non
 activé, comme ARP/ACM. Il doit utiliser la même clé de déploiement pour ses propres mises à jour et vérifier
-les dépendances téléchargées. Publier des tags signés compatibles du produit et une nouvelle release stable
-signée du socle. Le nouveau produit apparaît alors dans le navigateur des OVA compatibles non encore initialisées.
+les dépendances téléchargées. Publier un tag compatible du produit et une nouvelle release stable
+du socle. Le nouveau produit apparaît alors dans le navigateur des OVA compatibles non encore initialisées.
 
-### Publication simplifiée des tags signés (poste AKRONYM)
+### Publier une version
 
-La même clé privée de signature SSH correspond à la clé publique embarquée en OVA, quel que soit le produit
-ou la version. Chaque signature est néanmoins calculée sur le nouveau tag/commit : elle ne peut être réutilisée
-sur un autre code. La clé privée ne doit jamais être envoyée aux VM ni ajoutée à GitHub.
-
-Depuis un clone local de BASE_VM_ADMIN 0.7.2 ou ultérieur, utiliser :
-
-```bash
-bash BASE_VM_ADMIN/appliance/publier-tag.sh AKROSOC v0.2.1 COMMIT_DE_FUSION /home/julnath/.ssh/akronym-release-signing
-```
-
-L'outil récupère le commit, contrôle VERSION, signe le tag, vérifie sa signature et le pousse vers `origin`
-avec les droits GitHub du poste de publication. Créer ensuite la release à partir du tag existant dans GitHub.
-Un tag léger déjà publié sur le même commit peut être corrigé explicitement avec `--replace-lightweight` ;
-les tags distants annotés ou sur un autre commit ne sont jamais écrasés. Les paramètres Git d’identité doivent
-être configurés sur le poste de publication. Les clés de déploiement des VM restent strictement en lecture seule.
+Mettre à jour `VERSION` et `CHANGELOG.md`, fusionner, puis créer la release dans GitHub avec le tag `vX.Y.Z`
+(ou `vX.Y.Z-beta.N` sur la branche `beta` d'ACM). Le tag doit être identique à `VERSION`. Aucune signature.

@@ -97,13 +97,9 @@ chmod 0755 /usr/local/sbin/akronym-choix-produit
 base64 -d > /etc/systemd/system/akronym-premier-demarrage.service <<'SERVICE'
 @SERVICE_B64@
 SERVICE
-# Cle(s) publique(s) de signature de release, distinctes des clefs de deploiement generees sur chaque VM.
 install -d -m 0755 /etc/akronym-appliance
-base64 -d > /etc/akronym-appliance/signataires-versions <<'SIGNERS'
-@SIGNERS_B64@
-SIGNERS
 printf '%s\n' '@BASE_VERSION@' > /etc/akronym-appliance/base.version
-chmod 0644 /etc/akronym-appliance/{signataires-versions,base.version}
+chmod 0644 /etc/akronym-appliance/base.version
 systemctl enable akronym-premier-demarrage.service
 printf '%s\n' "Appliance AKRONYM : ARP @ARP_TAG@, ACM @ACM_TAG@ (BASE_VM_ADMIN @BASE_TAG@)" > /etc/akronym-appliance.version
 restorecon -R /usr/local/sbin /etc/systemd/system /etc/dracut.conf.d /opt /etc/akronym-appliance /etc/akronym-appliance.version

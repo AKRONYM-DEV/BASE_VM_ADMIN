@@ -7,16 +7,14 @@ umask 022
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin LANG=C.UTF-8
 readonly BASE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 readonly CONFIG=/etc/akronym-appliance
-SIGNERS=''
 PRODUCT=''
 die() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'HELP'
 Installation universelle AKRONYM sur Rocky Linux 10 x86_64 (serveur ou VM neuve).
 
-  sudo bash appliance/installer-rocky.sh --signataires /chemin/signature.pub [--produit NOM]
+  sudo bash appliance/installer-rocky.sh [--produit NOM]
 
---signataires FICHIER   Cle(s) publique(s) de signature AKRONYM, une par ligne (obligatoire).
 --produit NOM           Preselection facultative dans le navigateur ; confirmation web obligatoire.
 --help                  Affiche cette aide sans modification.
 
@@ -30,13 +28,11 @@ HELP
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
-        --signataires) (($# >= 2)) || die 'Fichier manquant.'; SIGNERS=$2; shift ;;
         --produit) (($# >= 2)) || die 'Produit manquant.'; PRODUCT=$2; shift ;;
         *) die "Option inconnue : $1" ;;
     esac
     shift
 done
-[[ -n $SIGNERS && $SIGNERS != - && -f $SIGNERS && -r $SIGNERS ]] || die 'Fichier de cles publiques --signataires obligatoire.'
 [[ -z $PRODUCT || $PRODUCT =~ ^[A-Za-z0-9_-]+$ ]] || die 'Nom de produit invalide.'
 [[ $EUID -eq 0 ]] || die 'Lancer avec sudo depuis une console.'
 [[ -t 0 && -t 1 ]] || die 'Terminal interactif requis.'
@@ -73,18 +69,8 @@ if ! systemctl is-active --quiet firewalld; then
     # Ne pas mettre en route un pare-feu depuis une session distante sans visibilite console.
     die 'firewalld inactif : depuis la console locale, executer sudo systemctl enable --now firewalld puis relancer.'
 fi
-# Conversion commune des cles publiques ; refuse les cles privees. Ne jamais remplacer la racine de confiance
-# deja installee lors d'une reprise sans intervention explicite.
-temp=$(mktemp /run/akronym-signataires.XXXXXX)
-trap 'rm -f -- "$temp"' EXIT
-python3 -I -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["signers"](sys.argv[2]), end="")' \
-    "$BASE/appliance/kickstart.py" "$SIGNERS" > "$temp"
-if [[ -e $CONFIG/signataires-versions ]] && ! cmp -s "$temp" "$CONFIG/signataires-versions"; then
-    die 'Les signataires ne correspondent pas a la racine de confiance deja installee.'
-fi
 systemctl enable --now chronyd
 install -d -o root -g root -m 0755 "$CONFIG"
-install -o root -g root -m 0644 "$temp" "$CONFIG/signataires-versions"
 printf '%s\n' "$version" > "$CONFIG/base.version"
 chmod 0644 "$CONFIG/base.version"
 install -o root -g root -m 0755 "$BASE/appliance/choix-produit.py" /usr/local/sbin/akronym-choix-produit
@@ -93,8 +79,6 @@ install -o root -g root -m 0644 "$BASE/appliance/akronym-premier-demarrage.servi
     /etc/systemd/system/akronym-premier-demarrage.service
 restorecon -R "$CONFIG" /usr/local/sbin/akronym-choix-produit /etc/systemd/system/akronym-premier-demarrage.service
 systemctl daemon-reload
-rm -f -- "$temp"
-trap - EXIT
 args=(--installation-directe)
 [[ -z $PRODUCT ]] || args+=(--produit "$PRODUCT")
 exec /usr/local/sbin/akronym-choix-produit "${args[@]}"

@@ -129,7 +129,7 @@ html = common_ui.product_admin_tiles("AKROSOC")
 | HTTPS, SSH, DNS, Cortex, alertes, sauvegardes, sécurité, support, mises à jour, comptes, historique | Oui | Oui | Oui |
 | Configuration réseau | Oui | Oui | Oui (autonome) |
 | Accès HTTPS, SSO, journal SSO | Oui | Oui | Oui |
-| Contrôle de l'installation | Oui | Non raccordé | Oui |
+| Contrôle de l'installation | Oui | Oui | Oui |
 | Certificats depuis ACM | Oui | Non applicable | Oui |
 | EDL, connecteur de collecte AkroSOC | Oui | Non applicable | Non applicable |
 | PKI/ACME, coffre OpenBao, journal d'audit séparé | Non applicable | Oui | Non applicable |
@@ -165,6 +165,12 @@ raccorder les handlers aux moteurs et vues communs et tester les rôles/liaisons
 particulière (p. ex. EDL) a une seule déclaration dans `FEATURES` et un adaptateur métier.
 Le paquet est toujours figé à un commit du socle ; ne pas télécharger du code public à
 l'exécution d'une VM. Ne jamais copier les secrets, bases client ou code métier privé dans le socle.
+
+**Règle des écrans communs (0.7.8)** : mêmes titres, mêmes blocs, même ordre et mêmes textes dans tous les
+produits. Un bloc sans objet pour un produit est masqué par un paramètre, jamais redessiné dans le produit.
+Le menu est groupé par `GROUPS` : toute nouvelle fonction doit y être placée, dans un seul domaine.
+Écrans migrés dans les trois produits : SSH, Cortex, Support, Contrôle de l'installation, DNS, SSO. Chaque produit garde un test
+vérifiant qu'il utilise cet écran et ne contient plus de version locale.
 
 État de migration : toutes les listes de menus sont communes ; les vues génériques
 sont consommées par AkroSOC, DNS/SSO/journal/accès par ARP, SSO/accès par ACM.
