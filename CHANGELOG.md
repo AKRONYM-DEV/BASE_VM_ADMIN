@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.7.8
+
+- Menu Administration groupé par domaine (Certificats, Comptes et connexion, Haute disponibilité, Maintenance, Réseau,
+  Sécurité, Supervision et journaux), domaines et fonctions par ordre alphabétique, identique dans tous les produits.
+- Écran SSH unique : mêmes blocs, même ordre et mêmes textes pour ACM, ARP et AkroSOC, d'après l'écran ARP. Un ou deux
+  nœuds, transmission au pair ACM, confirmation d'identité du produit et téléchargement unique de la clé générée.
+  `ssh_body(nodes, s, ...)` remplace `ssh_body(st, s)` et `ssh_forms`.
+- Style `.admin-screen` : rendu identique des écrans communs, y compris dans ACM qui a sa propre feuille de style.
+
 ## 0.7.7
 
 - Complète le profil AkroSOC (17 entrées applicables) : SSO, journal SSO, accès HTTPS, réseau modifiable, comptes nominatifs et MFA TOTP.

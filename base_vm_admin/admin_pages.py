@@ -126,25 +126,6 @@ def notifications_body(st,s,*,product,note='',job='',url='/admin/alerts'):
     body+=card("Test des canaux",table(["Canal","Dernier résultat","Action"],[[h(ch),h((last.get("results") or {}).get(ch,"—")),action_form(s,url,hidden("action","test")+hidden("channel",ch),"Tester",cls="inline")] for ch in ("email","teams","snmp","prtg")])+job)
     return body
 
-def ssh_forms(st,s,*,url='/admin/ssh'):
-    accounts=[a for a in st.get("accounts",[]) if a.get("login") and a.get("sudo") and a.get("uid",0)>=1000]
-    options=[(a["name"],a["name"]) for a in accounts]
-    body=card("Clés autorisées",table(["Compte","Type","Empreinte","Commentaire","Action"],
-        [[h(account["name"]),h(k.get("type")),h(k.get("fingerprint")),h(k.get("comment")),
-          action_form(s,url,hidden("operation","remove")+hidden("user",account["name"])+hidden("fingerprint",k.get("fingerprint",""))+
-              reauth_field()+confirm("Retirer cette clé"),"Retirer",cls="inline")]
-         for account in accounts for k in account.get("keys",[]) if k.get("fingerprint")]))
-    if options:
-        body+=card("Ajouter une clé SSH",action_form(s,url,hidden("operation","add")+select("Compte d’administration","user",options)+
-            input_("Clé publique SSH","public_key",maxlen=8192)+reauth_field()+confirm("Autoriser cette clé"),"Ajouter"))
-        body+=card("Générer une clé nominative",paragraphs("Clé ED25519 autorisée sur la VM ; la clé privée est téléchargée une seule fois dans le format choisi.")+
-            action_form(s,url,hidden("operation","generate")+select("Compte d’administration","user",options)+
-            select("Format","format",[("openssh","OpenSSH"),("ppk","PuTTY PPK")])+reauth_field()+confirm("Générer et autoriser la clé"),"Générer et télécharger"))
-    body+=card("Durcissement SSH",paragraphs("Interdit root, les mots de passe et les tunnels : tester une connexion par clé nominative avant activation. Le moteur commun vérifie aussi le journal de connexion et sshd -t.")+
-        action_form(s,url,hidden("operation","harden-off" if st.get("hardening") else "harden-on")+
-            ("" if st.get("hardening") else check("J’ai testé la connexion avec ma clé","tested"))+reauth_field()+confirm("Appliquer la politique SSH"),"Désactiver" if st.get("hardening") else "Activer clé uniquement"))
-    return body
-
 def certificate_body(info,s,*,product,confirm_label='Appliquer le certificat HTTPS',connection_note='',url='/admin/https'):
     body=card("Certificat présenté par "+product,'<pre>'+h(info["details"])+'</pre>'+a(url+"/certificate.pem","Télécharger la chaîne publique","button"))
     body+=card("Remplacer le certificat HTTPS", paragraphs("Importer le certificat serveur suivi de ses intermédiaires, et la clé privée PEM correspondante. Le nom DNS et la chaîne doivent être valides. Une courte interruption HTTPS est nécessaire ; la paire précédente est conservée et rétablie si le contrôle échoue.")+
@@ -178,12 +159,157 @@ def updates_body(st,s,*,product,url='/admin/updates',policy_url='/admin/security
     body+=card("Suivi",job_status(st)+a(url,"Actualiser"))
     return body
 
-def ssh_body(st,s,*,url='/admin/ssh'):
-    body=card("Inventaire SSH", paragraphs("Score : "+str(st.get("score","—"))+" / 100")+
-              table(["Compte","UID","Shell","Mot de passe","Sudo"],[[h(row.get(k)) for k in ("name","uid","shell","password","sudo")] for row in st.get("accounts",[])]))
-    if st.get("error"): body+=paragraphs(st["error"])
-    body+=card("Constats",table(["Niveau","Constat","Recommandation"],[[h(row.get(k)) for k in ("level","title","fix")] for row in st.get("findings",[])]))
-    return body+ssh_forms(st,s,url=url)
+SSH_ACTIONS = ("generate", "add", "remove", "harden-on", "harden-off")
+_SSH_LEVELS = {"crit": ("crit", "critique"), "warn": ("warn", "attention"), "info": ("", "info")}
+
+
+def ssh_accounts(nodes, *, service_accounts=("root",), sudo_only=False):
+    """Comptes nominatifs pouvant recevoir une clé, avec leur droit sudo : {nom: bool}."""
+    found = {}
+    for _, inv in nodes:
+        for account in inv.get("accounts") or ():
+            if (account.get("login") and account.get("uid", 0) >= 1000 and account["name"] not in service_accounts
+                    and (account.get("sudo") or not sudo_only)):
+                found[account["name"]] = found.get(account["name"], False) or bool(account.get("sudo"))
+    return dict(sorted(found.items()))
+
+
+def ssh_body(nodes, s, *, product, config_file, url="/admin/ssh", submit=None, download_get=False, confirmation="",
+             pending=None, service_accounts=("root",), sudo_only=False, tested_required=False, peer="", peer_url="",
+             note="", readonly=False, readonly_note=""):
+    """Écran SSH unique d'ACM, d'ARP et d'AkroSOC : mêmes blocs, même ordre, mêmes textes.
+
+    nodes         : ((nom du nœud, inventaire de ssh_admin.inventory ou {"error": ...}), ...) ;
+    submit        : action de SSH_ACTIONS -> (URL, champs cachés échappés) ; défaut : POST url, champ « action » ;
+    pending       : clé à télécharger {"user", "fingerprint", "formats"} (jamais la clé privée) ;
+    confirmation  : fragment de confirmation d'identité du produit, déjà échappé ;
+    peer          : nœud pair auquel la demande peut être transmise (case à cocher « peer ») ;
+    note          : fragment propre au produit, déjà échappé.
+    Les contrôles (session, CSRF, identité, comptes de service, garde-fou) restent dans le produit et ssh_admin.
+    """
+    several = len(nodes) > 1
+    where = "sur les deux nœuds" if several else "sur cette VM"
+    submit = submit or (lambda action: (url, hidden("action", action)))
+    allowed = ssh_accounts(nodes, service_accounts=service_accounts, sudo_only=sudo_only)
+    peer_box = ('<label class="cb"><input type="checkbox" name="peer" checked> Appliquer aussi sur ' + h(peer)
+                + '</label>' if peer else "")
+
+    def post(action, fields, label, *, primary=False, danger=False, ask=""):
+        target, extra = submit(action)
+        cls = "btn primary" if primary else "btn danger-btn" if danger else "btn"
+        sure = ('<label class="cb"><input type="checkbox" name="confirm" value="yes" required> ' + h(ask) + '</label>'
+                if ask else "")
+        return ('<form method="post" action="' + h(target) + '" class="admin-form">' + hidden("csrf", s["csrf"]) + extra
+                + fields + peer_box + sure + confirmation + '<button class="' + cls + '">' + h(label) + '</button></form>')
+
+    def key_row(account, key):
+        kind = str(key.get("type") or "?").replace("ssh-", "") + (" " + str(key["bits"]) if key.get("bits") else "")
+        fingerprint = key.get("fingerprint") or ""
+        text = ('<code title="' + h(fingerprint) + '">' + h(kind) + '</code> '
+                + h(key.get("comment") or fingerprint[:20]))
+        if key.get("managed"):
+            text += " " + tag(product, "ok")
+        if key.get("forced"):
+            text += " " + tag("service")
+        elif fingerprint and account["name"] in allowed and not readonly:
+            text += ('<details class="ssh-remove"><summary>Retirer</summary>'
+                     + post("remove", hidden("user", account["name"]) + hidden("fingerprint", fingerprint),
+                            "Retirer cette clé", danger=True, ask="Retirer cette clé de " + account["name"] + " " + where)
+                     + '</details>')
+        return "<div>" + text + "</div>"
+
+    def account_row(account):
+        name = "<strong>" + h(account["name"]) + "</strong>"
+        if account.get("sudo"):
+            name += " " + (tag("root", "warn") if account["name"] == "root" else tag("sudo"))
+        if not account.get("login"):
+            name += '<br><span class="muted">sans shell</span>'
+        logins = account.get("logins") or {}
+        last = "—"
+        if logins.get("last_ok"):
+            last = (h(str(logins["last_ok"])[:16].replace("T", " ")) + ' <span class="muted">('
+                    + h(logins.get("method", "")) + ", " + h(logins.get("source", "")) + ")</span>")
+        if logins.get("failed"):
+            last += '<br><span class="warn-text">' + h(logins["failed"]) + " échec(s)</span>"
+        keys = "".join(key_row(account, key) for key in account.get("keys") or ()) or "—"
+        return [name, h(account.get("password", "")), keys, last]
+
+    def node_card(name, inv):
+        head = h(name)
+        if inv.get("error") and not inv.get("accounts"):
+            return '<section class="card"><h2>' + head + '</h2><div class="flash err">' + h(inv["error"]) + '</div></section>'
+        score = int(inv.get("score") or 0)
+        head += " " + tag("score " + str(score) + "/100", "ok" if score >= 90 else "warn" if score >= 60 else "crit")
+        head += " " + (tag("clé uniquement", "ok") if inv.get("hardening") else tag("mot de passe accepté", "warn"))
+        findings = "".join(
+            "<li>" + tag(_SSH_LEVELS[f["level"]][1], _SSH_LEVELS[f["level"]][0]) + " " + h(f["title"])
+            + (' <span class="muted">— ' + h(f["fix"]) + "</span>" if f.get("fix") else "") + "</li>"
+            for f in inv.get("findings") or () if f.get("level") in _SSH_LEVELS)
+        sshd = "".join("<tr><td><code>" + h(k) + "</code></td><td>" + h(v) + "</td></tr>"
+                       for k, v in (inv.get("sshd") or {}).items())
+        return ('<section class="card"><h2>' + head + "</h2>"
+                + ('<div class="flash err">' + h(inv["error"]) + "</div>" if inv.get("error") else "")
+                + "<h3>Constats</h3>"
+                + ('<ul class="notes">' + findings + "</ul>" if findings else '<p class="ok-text">Aucun constat.</p>')
+                + "<h3>Comptes autorisés à se connecter</h3>"
+                + table(["Compte", "Mot de passe", "Clés", "Dernière connexion (30 j)"],
+                        [account_row(account) for account in inv.get("accounts") or ()])
+                + ("<details><summary>Réglages effectifs de sshd (<code>sshd -T</code>)</summary>"
+                   '<div class="table-wrap"><table class="tbl"><tbody>' + sshd + "</tbody></table></div></details>"
+                   if sshd else "") + "</section>")
+
+    body = note
+    if pending and not readonly:
+        links = ""
+        for fmt, label in (("openssh", "Clé OpenSSH (Linux, macOS, Windows)"), ("ppk", "Clé PuTTY .ppk (PuTTY, MobaXterm)")):
+            if fmt not in pending["formats"]:
+                continue
+            if download_get:
+                links += a(url + "/download?format=" + fmt, label, "button")
+            else:
+                links += ('<form method="post" action="' + h(url) + '/download" class="inline">' + hidden("csrf", s["csrf"])
+                          + hidden("format", fmt) + '<button class="btn">' + h(label) + "</button></form>")
+        body += ('<section class="card"><h2>Clé générée pour ' + h(pending["user"]) + '</h2><div class="flash warn">'
+                 "La clé privée n’est conservée nulle part : un seul téléchargement par format, pendant 10 minutes, depuis "
+                 "cette session. La ranger dans un coffre et la protéger par une phrase de passe "
+                 "(<code>ssh-keygen -p -f fichier</code> ou PuTTYgen).</div><p>Empreinte : <code>" + h(pending["fingerprint"])
+                 + '</code></p><p class="actions-bar">' + links + '</p><p class="muted">Tester la connexion ' + where
+                 + " avant d’activer « Clé uniquement » : <code>ssh -i fichier " + h(pending["user"]) + "@nœud</code>.</p></section>")
+    cards = "".join(node_card(name, inv) for name, inv in nodes)
+    body += '<div class="cols">' + cards + "</div>" if several else cards
+    if peer and peer_url:
+        body += '<p class="muted">Inventaire de l’autre nœud : ' + a(peer_url, "SSH de " + peer) + ".</p>"
+    if readonly:
+        body += '<section class="card"><p>' + h(readonly_note or "Écran en lecture seule sur ce nœud.") + "</p></section>"
+        return '<div class="admin-screen">' + body + "</div>"
+
+    if allowed:
+        first = next((name for name, sudo in allowed.items() if sudo), "")
+        account = select("Compte", "user", [(name, name) for name in allowed], first)
+        keys = (post("generate", account, "Générer une clé", primary=True)
+                + "<details><summary>Ou autoriser une clé publique existante</summary>"
+                + post("add", account + '<label class="wide">Clé publique<textarea name="public_key" rows="3" maxlength="4096" required '
+                       'placeholder="ssh-ed25519 AAAA… commentaire"></textarea></label>', "Autoriser la clé")
+                + '<p class="muted">ed25519, ECDSA ou RSA de 3072 bits et plus.</p></details>')
+    else:
+        keys = ('<div class="flash warn">Aucun compte d’administration nominatif : en créer un '
+                "(<code>useradd -m -G wheel prenom.nom</code>, puis <code>passwd prenom.nom</code>).</div>")
+    tested = ('<label class="cb"><input type="checkbox" name="tested"' + (" required" if tested_required else "")
+              + "> J’ai testé la connexion par clé " + where + "</label>")
+    hardened = [bool(inv.get("hardening")) for _, inv in nodes if not (inv.get("error") and not inv.get("accounts"))]
+    controls = "" if hardened and all(hardened) else post("harden-on", tested, "Activer « Clé uniquement »", primary=True,
+                                                          ask="Interdire root et les mots de passe en SSH")
+    if any(hardened) or peer:
+        controls += post("harden-off", "", "Réautoriser les mots de passe", ask="Réautoriser les mots de passe en SSH")
+    body += ('<div class="cols"><section class="card"><h2>1. Clé de connexion d’un administrateur</h2><p class="muted">'
+             "Paire ed25519 : la clé publique est autorisée pour le compte, la clé privée est remise une seule fois "
+             "(OpenSSH et PuTTY .ppk) puis oubliée. Jamais de clé pour root ni pour un compte de service.</p>" + keys
+             + '</section><section class="card"><h2>2. Connexion par clé uniquement</h2><p class="muted">Fichier <code>'
+             + h(config_file) + "</code> : root, mots de passe et clavier interactif interdits, 3 essais, 30 secondes, X11, "
+             "tunnels et redirections désactivés. <code>sshd -t</code> avant rechargement ; les sessions ouvertes restent.</p>"
+             '<p class="muted">Garde-fou : un compte sudo doit avoir une clé et s’être connecté avec elle dans les 30 derniers '
+             "jours, ou la case de test doit être cochée. La console de la VM reste toujours utilisable.</p>" + controls + "</section></div>")
+    return '<div class="admin-screen">' + body + "</div>"
 
 def inspect_body(title,rows):
     labels={"ok":("Conforme","good"),"warn":("À vérifier","warn"),"unknown":("Non vérifiable","neutral"),"info":("Information","neutral")}
