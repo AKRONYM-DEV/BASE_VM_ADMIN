@@ -3,6 +3,7 @@ import re
 import ssl
 import subprocess
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .system import TaskError
@@ -69,10 +70,27 @@ def validate(pem, key, hostname):
         openssl("x509", "-in", str(leaf), "-noout", "-checkend", "86400")
     return cert, key
 
+def summary(output):
+    """Champs lisibles de « openssl x509 -subject -issuer -dates -fingerprint » (écran Certificat HTTPS)."""
+    found = {}
+    for line in output.splitlines():
+        key, _, value = line.partition("=")
+        name = {"subject": "subject", "issuer": "issuer", "notAfter": "expires"}.get(key.strip())
+        if name:
+            found[name] = value.strip()
+        elif key.strip().lower().endswith("fingerprint"):
+            found["fingerprint"] = value.strip()
+    try:
+        end = datetime.strptime(" ".join(found["expires"].split()), "%b %d %H:%M:%S %Y GMT").replace(tzinfo=timezone.utc)
+        found.update(expires=end.isoformat(), days=(end - datetime.now(timezone.utc)).days)
+    except (KeyError, ValueError):
+        found.pop("expires", None)
+    return found
+
 def describe(path):
     """Seulement le certificat public, jamais la clé."""
     pem = Path(path).read_text(encoding="ascii")
     chain = split_chain(pem)
     output = openssl("x509", "-in", str(path), "-noout", "-subject", "-issuer", "-dates",
                      "-fingerprint", "-sha256", "-ext", "subjectAltName")
-    return {"details": output.strip(), "pem": pem, "chain_length": len(chain)}
+    return {**summary(output), "details": output.strip(), "pem": pem, "chain_length": len(chain)}

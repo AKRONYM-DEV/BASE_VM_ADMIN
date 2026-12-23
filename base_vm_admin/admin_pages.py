@@ -6,7 +6,7 @@ opérations restent sous le contrôle de leurs handlers authentifiés.
 """
 import datetime
 from .common_ui import h
-from . import dns_tool, notifications as channels
+from . import dns_tool
 
 def stamp(n):
     return datetime.datetime.fromtimestamp(n,datetime.timezone.utc).strftime("%d/%m/%Y %H:%M UTC") if n else "—"
@@ -209,55 +209,6 @@ def cortex_body(nodes, s, *, archive=None, url="/admin/cortex", upload_url="", u
                  "se connecte, puis sur le nœud actif. L’archive est transmise à l’autre nœud, qui vérifie son empreinte.</p>")
     return screen(body + job + refresh_note(url, running))
 
-
-def notifications_body(st,s,*,product,note='',job='',url='/admin/alerts'):
-    config=channels.merged(st.get("config",{})); e=config["email"]; sn=config["snmp"]; p=config["prtg"]; res=config["resources"]
-    fields=hidden("action","save")
-    fields+=input_("Expiration certificat : avertissement (jours)","warn_days",config["warn_days"],kind="number")+input_("Critique (jours)","critical_days",config["critical_days"],kind="number")+input_("Rappel (heures)","reminder_hours",config["reminder_hours"],kind="number")+input_("Disque avertissement (%)","disk_warn",res["disk_warn"],kind="number")+input_("Disque critique (%)","disk_critical",res["disk_critical"],kind="number")
-    fields+=check("E-mail SMTP","email_enabled",e["enabled"])+input_("Serveur SMTP","smtp_host",e["host"],required=False)+input_("Port SMTP","smtp_port",e["port"],kind="number")+select("Sécurité SMTP","smtp_security",[("starttls","STARTTLS"),("ssl","TLS"),("none","Sans TLS (sans authentification)")],e["security"])+input_("Utilisateur SMTP","smtp_username",e["username"],required=False)+input_("Mot de passe SMTP","smtp_password",kind="password",required=False)+input_("Expéditeur","smtp_sender",e["sender"],required=False)+input_("Destinataires","smtp_recipients","; ".join(e["recipients"]),required=False,maxlen=4096)
-    fields+=check("Microsoft Teams","teams_enabled",config["teams"]["enabled"])+input_("URL Workflow Teams (secrète)","teams_url",kind="password",required=False,maxlen=2048)
-    fields+=check("Traps SNMP","snmp_enabled",sn["enabled"])+input_("Récepteurs (hôte:port)","snmp_targets"," ".join(sn["targets"]),required=False)+select("Version SNMP","snmp_version",[("2c","v2c"),("3","v3 authPriv SHA/AES")],sn["version"])+input_("Communauté SNMPv2c","snmp_community",kind="password",required=False)+input_("Utilisateur SNMPv3","snmp_user",sn["user"],required=False)+input_("Mot de passe auth","snmp_auth",kind="password",required=False)+input_("Mot de passe priv","snmp_priv",kind="password",required=False)+input_("OID de base","snmp_base_oid",sn["base_oid"])
-    fields+=check("PRTG Push","prtg_enabled",p["enabled"])+input_("Sonde PRTG","prtg_host",p["host"],required=False)+select("Protocole PRTG","prtg_scheme",[("https","HTTPS"),("http","HTTP")],p["scheme"])+input_("Port PRTG","prtg_port",p["port"],kind="number")+select("Intervalle (min)","prtg_interval",[(x,x) for x in (5,10,15,30,60)],p["interval"])+input_("Jeton capteur PRTG","prtg_push_token",kind="password",required=False)
-    # Shared parser expects its common defaults for resource rules not used by this product.
-    for k,v in {"maintenance_hours":4,"cpu_warn":80,"cpu_critical":90,"memory_warn":85,"memory_critical":90,"resource_minutes":10}.items(): fields+=hidden(k,v)
-    body=card("Supervision de la VM "+product,paragraphs("Notifications des problèmes système, expiration du certificat et sauvegardes. "+note+" Les champs secrets vides conservent les valeurs enregistrées, sauf changement de destination SMTP ou PRTG.")+
-        action_form(s,url,fields+reauth_field(),"Enregistrer"))
-    last=st.get("last") or {}
-    body+=card("Alertes actives",table(["Gravité","Message"],[[h(r["level"]),h(r["message"])] for r in last.get("alerts",[])])+paragraphs("Dernier contrôle : "+stamp(last.get("at"))))
-    body+=card("Test des canaux",table(["Canal","Dernier résultat","Action"],[[h(ch),h((last.get("results") or {}).get(ch,"—")),action_form(s,url,hidden("action","test")+hidden("channel",ch),"Tester",cls="inline")] for ch in ("email","teams","snmp","prtg")])+job)
-    return body
-
-def certificate_body(info,s,*,product,confirm_label='Appliquer le certificat HTTPS',connection_note='',url='/admin/https'):
-    body=card("Certificat présenté par "+product,'<pre>'+h(info["details"])+'</pre>'+a(url+"/certificate.pem","Télécharger la chaîne publique","button"))
-    body+=card("Remplacer le certificat HTTPS", paragraphs("Importer le certificat serveur suivi de ses intermédiaires, et la clé privée PEM correspondante. Le nom DNS et la chaîne doivent être valides. Une courte interruption HTTPS est nécessaire ; la paire précédente est conservée et rétablie si le contrôle échoue.")+
-               action_form(s,url, text_area("Certificat / fullchain PEM","cert",65536)+text_area("Clé privée PEM non chiffrée","key",32768)+confirm(confirm_label),"Installer le certificat"))
-    if connection_note: body+=card("Confiance HTTPS",paragraphs(connection_note))
-    return body
-
-def system_content(st,s,*,url='/admin/updates'):
-    os=st.get("os") or {}
-    body=card("Système Rocky Linux",definition([("Distribution",st["os_name"]),("Noyau",st["kernel"]),
-                   ("Correctifs disponibles",os.get("count","Non recherché")),("Correctifs de sécurité",os.get("security","Non recherché")),
-                   ("Redémarrage conseillé", "Oui" if os.get("reboot") else "Non détecté")]))
-    if os.get("error"): body+=card("Recherche",paragraphs(os["error"]))
-    if os.get("packages"):
-        body+=card("Paquets disponibles",table(["Paquet","Version","Dépôt","Sévérité"],[[h(p[k]) for k in ("name","evr","repo","severity")] for p in os["packages"]]))
-    if not st["active"]:
-        body+=card("Maintenance Rocky Linux",post_button(s,url,"os-check","Rechercher les correctifs")+
-                   post_button(s,url,"os-security","Installer la sécurité","Confirmer les mises à jour de sécurité")+
-                   post_button(s,url,"os-all","Tout mettre à jour","Confirmer toutes les mises à jour"))
-    return body
-
-def updates_body(st,s,*,product,url='/admin/updates'):
-    up=st.get("updates") or {}
-    body=card("Version "+product,definition([("Installée",st["version"]),("Dernier résultat vérifié",up.get("tag","Non recherché"))])+
-              paragraphs("Source : dépôt GitHub AKRONYM. Les paramètres et la base sont conservés.")+
-              (post_button(s,url,"check","Rechercher une mise à jour") if not st["active"] else paragraphs("Une maintenance est en cours.")))
-    if up.get("available") and not st["active"]:
-        body+=card("Version disponible",paragraphs(up["tag"])+post_button(s,url,"upgrade","Installer","Confirmer l’installation et la courte interruption",hidden("tag",up["tag"])))
-    body+=system_content(st,s,url=url)
-    body+=card("Suivi",job_status(st)+a(url,"Actualiser"))
-    return body
 
 SSH_ACTIONS = ("generate", "add", "remove", "harden-on", "harden-off")
 _SSH_LEVELS = {"crit": ("crit", "critique"), "warn": ("warn", "attention"), "info": ("", "info")}

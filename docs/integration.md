@@ -102,7 +102,7 @@ SSO et haute disponibilité existants restent spécifiques aux produits jusqu'à
 - `acm_client.configuration(values, current)` et `fetch(config, hostname, known)` : abonnement Web TLS ACM, HTTPS avec validation de CA, jeton conservé seulement sur la même destination, contrôle de l'empreinte et de la paire TLS. Le produit doit installer la paire transactionnellement.
 - `backup_crypto.generate()`, `encrypt_file()`, `decrypt_file()` : moteur AKBK1 commun chiffré par blocs, authentification des métadonnées et fin d'archive. Le produit doit définir un périmètre d'archives strict, vérifier la restauration et conserver la clé publique. La clé privée est remise une seule fois à l'administrateur. Nécessite le paquet Python cryptography. Ne pas confondre AKBK1 et les formats historiques ARP/ACM.
 - `notifications.parse_form()`, `dispatch()`, `send_push()` : validation commune et transports SMTP, Teams, SNMP et PRTG. Le produit conserve l'état des contrôles et rappels ; ne jamais publier les champs secrets.
-- AkroSOC est le premier consommateur de ces trois modules. La migration des moteurs historiques ARP/ACM et de leurs formats nécessite des tests de compatibilité séparés.
+- `notifications` est utilisé par les trois produits depuis 0.7.9 (`context()` décrit l'émetteur ; ACM déchiffre ses secrets par OpenBao juste avant l'envoi). `acm_client` et `backup_crypto` ne servent encore qu'à AkroSOC : les archives historiques ARP et ACM doivent rester restaurables.
 
 ## Catalogue d’administration unique (0.7.6)
 
@@ -143,6 +143,10 @@ Le profil ACM secondaire conserve les états et les annotations « Local / Clust
 les opérations primaires continuent de passer par le mécanisme de navigation historiquement prévu.
 
 ### Composants communs, adaptateurs
+
+`admin_operations.py` (0.7.9) contient `alerts_body`, `https_body` et `updates_body`. Le produit fournit l'état et une
+fonction qui donne, pour chaque opération, la route et les champs cachés, ou `None` si elle n'est pas permise.
+`screen_guard.violations()` est à lancer dans les tests de chaque produit : il échoue si un écran commun est redessiné.
 
 `admin_pages.py` contient les écrans autonomes et les formulaires (sans FastAPI, état de base
 ni appels root) : DNS, SSH, certificats HTTPS et abonnements ACM, notifications, sauvegardes AKBK1,
