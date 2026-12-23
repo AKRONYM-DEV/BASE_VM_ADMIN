@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from base_vm_admin import admin_operations as ops, notifications, screen_guard, tls_admin
+from base_vm_admin import admin_operations as ops, admin_pages as pages, notifications, screen_guard, tls_admin
 
 S = {"csrf": "jeton<csrf>"}
 BAD = "<script>x</script>"
@@ -93,21 +93,47 @@ class Updates(unittest.TestCase):
 
         def action(op, node, tag):
             calls.append((op, node, tag))
-            return {"url": "/u", "hidden": ops.hidden("action", op) + ops.hidden("tag", tag)}
+            return {"url": "/u", "hidden": ops.hidden("action", op) + ops.hidden("tag", tag), "follow": ("vm2", True)}
         html = self.body(action, nodes=2)
-        self.assertIn(("install", "vm2", "v1.1.0"), calls)
+        self.assertIn(("install", "vm1", "v1.1.0"), calls)
+        self.assertNotIn(("install", "vm2", "v1.1.0"), calls)       # le pair suit par la case ou par « align »
         self.assertNotIn(("install", "vm1", "v1.0.0"), calls)       # version refusée : jamais proposée
-        self.assertIn("Mettre à jour le cluster (recommandé)", html)
+        self.assertIn('name="follow" value="1" checked> Puis mettre à jour vm2', html)
         self.assertEqual(html.count('name="csrf"'), html.count("<form"))
         self.assertIn("Je confirme le redémarrage de vm2", html)
         self.assertIn("<b>mdp</b>", self.body(action, confirmation="<b>mdp</b>"))
         self.assertIn("Je confirme le redémarrage", self.body(action, confirmation="<b>mdp</b>"))
+
+    def test_same_words_for_every_product(self):
+        def show(*nodes, **kw):
+            return ops.updates_body(list(nodes), [], S, product="Test", action=lambda *a: None, **kw)
+        done = {"at": "2026-12-23T07:00:00+00:00", "result": ("réussie", "ok")}
+        html = show({"name": "a", "version": "1.0.0", "history": [done]}, {"name": "b", "version": "v0.9.0"},
+                    releases=[{"tag": "v1.1.0"}, {"tag": "v1.0.0"}, {"tag": "v0.9.0"}, {"tag": "v0.8.0"}])
+        for text in ("Dernière opération réussie", "Au repos", "en retard", "Version plus récente", "Nouvelle version", "Installée sur a",
+                     "Installée sur b", "Antérieure", "Ce nœud", "Pair"):
+            self.assertIn(text, html)
+        self.assertNotIn("data-autorefresh", html)
+        html = show({"name": "a", "version": "1.0.0", "history": [dict(done, result=("échec", "crit"))]}, releases=[{"tag": "v1.0.0"}], running=True)
+        for text in ("Dernière opération en échec", "Actualisation automatique", "data-autorefresh", ">Installée<"):
+            self.assertIn(text, html)
+        html = show({"name": "a", "version": "1.0.0"}, {"name": "b", "version": "1.0.0", "unavailable": True}, releases=None)
+        self.assertNotIn("Même version", html)
 
     def test_running_system_offers_no_package_action(self):
         html = ops.updates_body([], [{"name": "vm", "running": True, "last": {"count": 1}}], S, product="Test", releases=None,
                                 action=lambda op, node, tag: {"url": "/u"} if op.startswith("os-") else None)
         self.assertNotIn("<form", html)
         self.assertIn("Lancer une recherche", html)
+
+
+class Identity(unittest.TestCase):
+    def test_button_waits_for_the_sso_confirmation(self):
+        wait = pages.sso_confirmation("/admin/confirm-sso?next=/admin/acm")
+        self.assertIn("<button class=\"btn primary\" disabled>Enregistrer", pages.acm_body({}, S, confirmation=wait))
+        self.assertNotIn(" disabled", pages.acm_body({}, S))
+        self.assertIn(" disabled>Ok", pages.screen_form(S, "/x", "", "", "Ok", confirmation=wait))
+        self.assertNotIn(" disabled", pages.screen_form(S, "/x", "", "", "Ok", confirmation=pages.reauth_field()))
 
 
 class Guard(unittest.TestCase):

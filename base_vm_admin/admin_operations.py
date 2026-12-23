@@ -8,6 +8,7 @@ import datetime
 
 from .admin_pages import a, card, check, definition, hidden, lines, node_cards, refresh_note, screen, screen_form, select, table, tag
 from .common_ui import h
+from .release_policy import version_key
 
 NOTICE = {"ok": "ok", "info": "info", "warn": "warn", "crit": "err", "err": "err"}
 
@@ -233,13 +234,35 @@ def _duration(seconds):
     return str(days) + " j " + str(rest // 3600) + " h"
 
 
-def _version_node(node, action, s, confirmation):
+def _state(node):
+    """Résultat de la dernière opération, dans les mêmes termes pour tous les produits."""
+    if node.get("running"):
+        return "Mise à jour en cours", "warn"
+    result = (node.get("history") or [{}])[0].get("result")
+    if not result:
+        return "Au repos", "neutral"
+    return ("Dernière opération réussie", "ok") if result[1] == "ok" else ("Dernière opération en échec", "crit")
+
+
+def _alignment(node, nodes):
+    """Position du nœud par rapport à l'autre, si les deux versions sont connues et vérifiées."""
+    other = next((x for x in nodes if x is not node), None)
+    if not other or node.get("unavailable") or other.get("unavailable"):
+        return []
+    mine, theirs = version_key(node.get("version")), version_key(other.get("version"))
+    if not mine or not theirs:
+        return []
+    return [("Même version", "ok") if mine == theirs else ("en retard", "warn") if mine < theirs else ("Version plus récente", "warn")]
+
+
+def _version_node(node, nodes, action, s, confirmation):
     body = ""
+    labels = [("Ce nœud" if node is nodes[0] else "Pair", "neutral")] if len(nodes) > 1 else []
+    labels += ([] if node.get("unavailable") or node.get("error") else [_state(node)]) + _alignment(node, nodes) + list(node.get("labels") or ())
     if node.get("error"):
         body += notice(node["error"], "crit")
-    states = badges([node["state"]] if node.get("state") else ()) + " " + badges(node.get("labels"))
-    if states.strip():
-        body += "<p>" + states + "</p>"
+    if labels:
+        body += "<p>" + badges(labels) + "</p>"
     body += "".join(notice(text, kind) for text, kind in node.get("notices", ()))
     for op, label in (("align", "Mettre à jour {node} vers {tag}"), ("rollback", "Revenir à la version {tag}")):
         spec = action(op, node["name"], node.get(op + "_tag", "")) if node.get(op + "_tag") else None
@@ -264,7 +287,7 @@ def _version_node(node, action, s, confirmation):
         body += notice("Clé de déploiement : " + key["error"])
     if node.get("log") is not None:
         body += ("<details" + (" open" if node.get("running") or node.get("log_open") else "")
-                 + '><summary>Journal de la dernière mise à jour</summary><pre class="code" data-update-log="' + h(node["name"]) + '">'
+                 + '><summary>Journal de la dernière mise à jour</summary><pre class="code" data-log="maj">'
                  + h(lines(node["log"]) or "Aucun journal disponible.") + "</pre></details>")
     if node.get("history"):
         rows = [[h(when(e.get("at"))), h(e.get("label", "Mise à jour")), h(e.get("version", "")), h(e.get("user", "")),
@@ -273,8 +296,17 @@ def _version_node(node, action, s, confirmation):
         body += "<details><summary>Historique (" + str(len(rows)) + ")</summary>" + table(["Date", "Opération", "Version", "Par", "Résultat"], rows) + "</details>"
     if node.get("link"):
         body += "<p>" + a(node["link"], "Ouvrir " + node["name"] + " directement") + "</p>"
-    return ('<section class="card" data-update-node="' + h(node["name"]) + '"><h2>' + h(node["name"]) + " — "
+    return ('<section class="card"><h2>' + h(node["name"]) + " — "
             + h("v" + node["version"].lstrip("v") if node.get("version") else "version inconnue") + " " + badges(node.get("badges")) + "</h2>" + body + "</section>")
+
+
+def _release_labels(tag, nodes):
+    installed = [("Installée sur " + node["name"] if len(nodes) > 1 else "Installée", "ok") for node in nodes
+                 if node.get("version") and node["version"].lstrip("v") == tag.lstrip("v")]
+    mine, this = version_key(nodes[0].get("version")) if nodes else None, version_key(tag)
+    if mine and this and this > mine:
+        return installed + [("Nouvelle version", "warn")]
+    return installed or [("Antérieure", "neutral")]
 
 
 def _release(item, index, nodes, action, s, confirmation):
@@ -283,17 +315,18 @@ def _release(item, index, nodes, action, s, confirmation):
         body += muted("Publiée le " + when(item["date"]))
     body += '<pre class="code">' + h(item.get("notes") or "Pas de notes de version.") + "</pre>"
     body += "".join(notice(text, kind) for text, kind in item.get("notices", ()))
-    if not item.get("error"):
-        ask = "" if confirmation else "Confirmer l’installation et la courte coupure de l’interface"
-        spec = action("cluster", "", item["tag"])
-        if spec:
-            body += screen_form(s, spec["url"], spec.get("hidden", ""), spec.get("fields", ""), "Mettre à jour le cluster (recommandé)",
-                                primary=True, ask=ask, confirmation=confirmation)
-        single = [(node["name"], action("install", node["name"], item["tag"])) for node in nodes]
-        single = "".join(screen_form(s, x["url"], x.get("hidden", ""), x.get("fields", ""), "Installer " + item["tag"] + (" sur " + name if len(nodes) > 1 else ""),
-                                     primary=not spec, ask=ask, confirmation=confirmation) for name, x in single if x)
-        body += "<details><summary>Installer sur un seul nœud</summary>" + single + "</details>" if spec and single else single
-    return ('<details class="release"' + (" open" if index == 0 else "") + "><summary>" + h(item["tag"]) + " " + badges(item.get("labels"))
+    spec = action("install", nodes[0]["name"], item["tag"]) if nodes and not item.get("error") else None
+    if spec:
+        fields = spec.get("fields", "")
+        if spec.get("follow"):
+            peer, on = spec["follow"]
+            fields += ('<label class="cb"><input type="checkbox" name="follow" value="1"' + (" checked" if on else "") + "> Puis mettre à jour "
+                       + h(peer) + " automatiquement (une seule confirmation)</label>")
+        body += screen_form(s, spec["url"], spec.get("hidden", ""), fields, "Installer " + item["tag"], primary=True, confirmation=confirmation,
+                            ask="" if confirmation else "Confirmer l’installation et la courte coupure de l’interface")
+        if spec.get("note"):
+            body += muted(spec["note"])
+    return ('<details class="release"' + (" open" if index == 0 else "") + "><summary>" + h(item["tag"]) + " " + badges(_release_labels(item["tag"], nodes))
             + (" " + tag("version refusée", "crit") if item.get("error") else "") + "</summary>" + body + "</details>")
 
 
@@ -310,7 +343,7 @@ def _system_node(node, action, s, confirmation):
             body += notice("Redémarrage nécessaire" + (" : " + str(node["reboot_reason"]) if node.get("reboot_reason") else "") + ".")
         count, security = last.get("count"), last.get("security")
         if last.get("error"):
-            body += notice("Dernière recherche : " + str(last["error"]), "crit")
+            body += notice("Dernière recherche en échec : " + str(last["error"]), "crit")
         elif count is None:
             body += muted("Aucune recherche encore.")
         else:
@@ -351,7 +384,7 @@ def _system_node(node, action, s, confirmation):
             body += muted(node["blocked"])
         if node.get("log"):
             body += ("<details" + (" open" if node.get("running") else "") + "><summary>Journal des mises à jour du système</summary>"
-                     '<pre class="code">' + h(lines(node["log"])) + "</pre></details>")
+                     '<pre class="code" data-log="systeme">' + h(lines(node["log"])) + "</pre></details>")
     if node.get("link"):
         body += "<p>" + a(node["link"], "Maintenance de " + node["name"]) + "</p>"
     state = [("mise à jour en cours", "warn")] if node.get("running") else []
@@ -362,22 +395,28 @@ def updates_body(nodes, systems, s, *, product, action, releases=(), source="", 
                  notices=(), url="/admin/updates", running=False, confirmation="", system_note="", job=""):
     """Écran Version et mises à jour unique, pour un nœud seul comme pour un cluster.
 
-    nodes : versions du produit, par nœud ; systems : état de Rocky Linux, par nœud (os_updates.status) ;
-    releases : versions publiées {"tag", "labels", "notes", "error", "date", "notices"}, None si aucune recherche ;
-    action(opération, nœud, tag) -> {"url", "hidden", "fields", "note"} ou None. Opérations : check, install, cluster, align, rollback,
-    channel, os-check, os-security, os-all, os-reboot ;
+    Parcours de référence : ACM. Rechercher, lire les notes, confirmer son identité une fois, suivre l'avancement sans rien faire,
+    puis lire le résultat dans l'historique. Pendant une opération (running), le produit renvoie None pour toutes les actions.
+
+    nodes : versions du produit, nœud local en premier ({"name", "version", "history", "log", "running", "unavailable", ...}) ;
+    systems : état de Rocky Linux, par nœud (os_updates.status) ;
+    releases : versions publiées {"tag", "notes", "error", "date", "notices"}, None si aucune recherche ;
+    action(opération, nœud, tag) -> {"url", "hidden", "fields", "note", "follow": (pair, coché)} ou None. Opérations : check,
+    install (nœud local), align, rollback, channel, os-check, os-security, os-all, os-reboot ;
     progress : mise à jour orchestrée {"title", "state": (libellé, type), "steps": [{"state", "msg", "at"}], "link"} ;
     channel : {"beta": bool, "note"}, si le produit publie deux canaux.
     """
     out = ('<p class="muted">' + a("#logiciel", "Logiciel " + product) + " · " + a("#versions", "Versions publiées") + " · "
            + a("#systeme", "Système Rocky Linux") + "</p>" + "".join(notice(text, kind) for text, kind in notices))
+    if running:
+        out += notice("Opération en cours : les actions sont masquées. Actualisation automatique.")
     out += job + refresh_note(url, running)
     if progress:
         steps = "".join("<li>" + tag(*{"ok": ("OK", "ok"), "ko": ("KO", "crit")}.get(step["state"], ("!", "warn"))) + " " + h(step["msg"])
                         + ' <span class="muted">' + h(when(step.get("at"))) + "</span></li>" for step in progress.get("steps", ()))
         out += ('<section class="card"><h2>' + h(progress["title"]) + " " + tag(*progress["state"]) + '</h2><ul class="checks-list">' + steps + "</ul>"
                 + ("<p>" + a(progress["link"], "Revoir la recette") + "</p>" if progress.get("link") else "") + "</section>")
-    out += '<div id="logiciel"></div>' + node_cards([_version_node(node, action, s, confirmation) for node in nodes])
+    out += '<div id="logiciel"></div>' + node_cards([_version_node(node, nodes, action, s, confirmation) for node in nodes])
 
     body = muted("Source : " + source) if source else ""
     spec = action("check", "", "")

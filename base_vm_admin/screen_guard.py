@@ -9,7 +9,7 @@ from pathlib import Path
 MARKERS = {
     "Alertes": ('name="warn_days"', 'name="smtp_host"', 'name="teams_url"', 'name="snmp_targets"', 'name="prtg_push_token"'),
     "Certificat HTTPS": ("Installer le certificat</button>", "Activer ce certificat HTTPS"),
-    "Version et mises à jour": ("Rechercher les versions<", "Rechercher les correctifs<", "Installer la sécurité", "Mettre à jour le cluster (recommandé)"),
+    "Version et mises à jour": ("Rechercher les versions<", "Rechercher les correctifs<", "Installer la sécurité", "> Puis mettre à jour "),
     "Installation Cortex": ("1. Archive d’installation", "1. Archive d'installation"),
     "Support et diagnostic": ("Démarrer la capture<",),
     "Outil DNS": ('name="transport"',),

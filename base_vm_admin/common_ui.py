@@ -11,7 +11,8 @@ from . import admin_catalog
 from .admin_catalog import AdminItem
 
 ASSETS = Path(__file__).parent / "ui_assets"
-ASSET_TYPES = {"style.css": "text/css", "common.css": "text/css", "akronym.svg": "image/svg+xml", "admin-upload.js": "application/javascript"}
+ASSET_TYPES = {"style.css": "text/css", "common.css": "text/css", "akronym.svg": "image/svg+xml", "admin-upload.js": "application/javascript",
+               "admin-refresh.js": "application/javascript"}
 
 def asset(name):
     if name not in ASSET_TYPES:
