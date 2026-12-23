@@ -51,3 +51,16 @@ document.addEventListener("DOMContentLoaded", () => {
     tick();
   });
 });
+/* Comptes locaux : le champ mot de passe n'apparaît que pour l'action « Nouveau mot de passe ». */
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll(".admin-screen form.inline-form select[name=action]").forEach(select => {
+    const field = select.form.querySelector("input[name=password]");
+    if (!field) return;
+    const update = () => {
+      const on = select.value === "reset_password";
+      field.hidden = !on; field.required = on; field.placeholder = "nouveau mot de passe";
+      if (!on) field.value = "";
+    };
+    select.addEventListener("change", update); update();
+  });
+});

@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.7.17
+
+- Comptes locaux : tant que l'identité n'est pas confirmée, un lien « Confirmer d'abord mon identité » remplace les boutons grisés.
+  Le champ mot de passe n'apparaît que pour l'action « Nouveau mot de passe ».
+
 ## 0.7.16
 
 - **SSH : les constats se corrigent depuis l'écran.** « Clé uniquement » (ou « Appliquer les bonnes pratiques » sur une VM déjà durcie)

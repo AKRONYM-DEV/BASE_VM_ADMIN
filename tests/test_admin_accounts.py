@@ -35,8 +35,9 @@ class Users(unittest.TestCase):
 
     def test_locked_single_role_and_single_account(self):
         html = accounts.users_body([{"name": "a"}], S, current="", roles=("admin",), unlock=accounts.unlock_body(S, "<b>mdp</b>"))
-        self.assertIn(" disabled>OK", html)
-        self.assertIn(" disabled>Créer", html)
+        self.assertEqual(html.count('href="#identite">Confirmer d’abord mon identité'), 2)      # actions et création
+        self.assertIn('id="identite"', html)
+        self.assertEqual(html.count("<form"), 1)                                                    # la confirmation seule
         self.assertNotIn("promote", html)
         self.assertNotIn("<select name=\"role\"", html)
         self.assertNotIn("<form", accounts.users_body([{"name": "admin"}], S, current="admin", manage=False))

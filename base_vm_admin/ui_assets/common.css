@@ -130,3 +130,4 @@ section.admin-group { background:none; border:0; border-radius:0; padding:0; mar
 .account .mine:hover { background:var(--wine-dark); }
 @media (max-width:650px) { .topbar .account { gap:8px; } .account .mine, .topbar .account button { padding:7px 10px; } }
 .nowrap { white-space:nowrap; }
+.admin-screen .inline-form input[hidden] { display:none; }
