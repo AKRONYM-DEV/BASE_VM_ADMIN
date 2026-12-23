@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from base_vm_admin import admin_operations as ops, admin_pages as pages, notifications, screen_guard, tls_admin
+from base_vm_admin import admin_operations as ops, admin_pages as pages, admin_system as system, notifications, screen_guard, tls_admin
 
 S = {"csrf": "jeton<csrf>"}
 BAD = "<script>x</script>"
@@ -135,8 +135,8 @@ class Identity(unittest.TestCase):
 
     def test_button_waits_for_the_sso_confirmation(self):
         wait = pages.sso_confirmation("/admin/confirm-sso?next=/admin/acm")
-        self.assertIn("<button class=\"btn primary\" disabled>Enregistrer", pages.acm_body({}, S, confirmation=wait))
-        self.assertNotIn(" disabled", pages.acm_body({}, S))
+        self.assertIn("<button class=\"btn primary\" disabled>Enregistrer", system.acm_body([], S, product="X", vm="cette VM", confirmation=wait))
+        self.assertNotIn(" disabled", system.acm_body([], S, product="X", vm="cette VM"))
         self.assertIn(" disabled>Ok", pages.screen_form(S, "/x", "", "", "Ok", confirmation=wait))
         self.assertNotIn(" disabled", pages.screen_form(S, "/x", "", "", "Ok", confirmation=pages.reauth_field()))
 

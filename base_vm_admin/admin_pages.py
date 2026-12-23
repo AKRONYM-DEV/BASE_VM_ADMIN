@@ -76,33 +76,6 @@ def upload_form(s,kind,url,accept,size,return_url):
             '<label>Fichier<input type="file" accept="'+h(accept)+'" required></label><button class="btn primary">Envoyer</button>'
             '<p class="upload-status" role="status"></p></form>')
 
-def acm_body(st,s,*,job='',url='/admin/acm',confirmation=None):
-    cfg=st.get("config",{})
-    body=card("Abonnement HTTPS à ACM",paragraphs("Dans ACM, ouvrir la fiche qui délivre le certificat de cette VM, puis copier son URL et son jeton. Deux types de fiche conviennent : ARP (/api/arp/…) ou serveur Web (/api/web-tls/…). Le nom DNS, l’empreinte et la clé sont vérifiés avant installation. Contrôle automatique toutes les 5 minutes.")+
-        action_form(s,url,hidden("action","save")+check("Activer la récupération automatique","enabled",cfg.get("enabled"))+
-            input_("URL de récupération ACM","url",cfg.get("url",""),maxlen=1024)+input_("Source ou nom DNS (à laisser vide avec une fiche ARP ; nom DNS affiché dans ACM avec une fiche Web)","host",cfg.get("host",""),required=False,maxlen=253)+
-            input_("Jeton ACM (laisser vide pour le conserver sur la même URL)","token",kind="password",required=not st.get("token_set"),maxlen=43).replace("<input ",'<input autocomplete="off" ',1)+
-            '<label class="pem">CA HTTPS d’ACM (PEM public, facultatif)<textarea name="acm_ca" rows="5" maxlength="65536">'+h(cfg.get("acm_ca",""))+'</textarea></label>'+
-            (reauth_field() if confirmation is None else confirmation),"Enregistrer"))
-    body+=card("Synchronisation",message(st.get("last"))+action_form(s,url,hidden("action","sync")+confirm("Vérifier et appliquer le certificat ACM"),"Synchroniser maintenant")+job)
-    return body
-
-def backups_body(st,s,*,maximum,scope,job='',url='/admin/backups',confirmation=None):
-    body=card("Clé de sauvegarde",paragraphs("Chiffrement X25519 / AES-256-GCM. La clé privée AKBK1 n’est affichée qu’une fois et doit être conservée hors de cette VM. Sans elle, aucune restauration n’est possible.")+
-        paragraphs("Clé publique : "+str(st.get("key_id") or "Non configurée"))+
-        action_form(s,url,hidden("action","key")+(reauth_field() if confirmation is None else confirmation)+confirm("Je comprends que la rotation ne permet pas de lire les anciennes archives avec la nouvelle clé"),"Générer une clé" if not st.get("key_id") else "Renouveler la clé"))
-    body+=card("Sauvegardes",paragraphs(scope)+
-        action_form(s,url,hidden("action","create")+confirm("Créer une sauvegarde maintenant"),"Sauvegarder")+
-        table(["Archive","Date","Taille","Clé","Version","Actions"],[[h(r["name"]),h(stamp(r["at"])),h(f'{r["size"]/1024**2:.2f} Mio'),h(r["key_id"]),h(r["version"]),
-        a(url+"/download/"+r["name"],"Télécharger","button")+a(url+"/restore/"+r["name"],"Restaurer","button")+action_form(s,url,hidden("action","delete")+hidden("name",r["name"])+confirm("Supprimer cette archive"),"Supprimer",cls="inline")] for r in st.get("archives",[])])+job)
-    body+=card("Importer une archive",paragraphs("L’archive importée sera listée après réception. Elle n’est déchiffrée et vérifiée qu’au moment de la restauration. Taille maximale : "+f"{maximum/1024**3:.1f} Gio.")+upload_form(s,"backup",url+"/upload",".akbk",maximum,url))
-    return body
-
-def restore_body(name,s,*,scope,url='/admin/backups',confirmation=None):
-    body=card("Restaurer "+name,paragraphs(scope)+
-        action_form(s,url+"/restore/"+name,input_("Clé privée AKBK1","key",kind="password",maxlen=64)+(reauth_field() if confirmation is None else confirmation)+confirm("Restaurer intégralement les données de l’archive"),"Restaurer"))
-    return body
-
 def screen(body):
     return '<div class="admin-screen">' + body + "</div>"
 
@@ -401,13 +374,6 @@ def inspect_body(title, rows):
     return screen(card(title, paragraphs("Contrôles locaux en lecture seule. Aucun réglage système n’est modifié.") + check_list(rows)))
 
 
-def security_body(nodes, *, extra="", note=""):
-    """Écran Sécurité : contrôles en lecture seule de chaque nœud, puis blocs du produit (« extra », déjà échappé)."""
-    cards = [card(name, '<div class="flash err">' + h(data["error"]) + "</div>" if data.get("error") else check_list(data.get("checks") or ()))
-             for name, data in nodes]
-    return screen('<p class="muted">Contrôles en lecture seule. Aucun réglage n’est modifié.</p>' + note + node_cards(cards) + extra)
-
-
 def verify_body(nodes, *, url="/admin/verify", support_url="/admin/support", recipe=None, recipe_url="", note=""):
     """Contrôle de l'installation unique. nodes : ((nom, {"checks": [...], "error", "vip"}), ...).
 
@@ -577,7 +543,7 @@ def sso_body(s, config, *, redirect_uri, has_secret, readers=False, cluster=Fals
     intro=paragraphs(text)+paragraphs("URI de redirection à déclarer : "+redirect_uri+
         (" (et la même avec le nom de chaque nœud si on s’y connecte directement)." if cluster else "."))
     if note: intro+=paragraphs(note)
-    return card("Fournisseur d’identité",intro+action_form(s,url,fields+confirmation,"Enregistrer et tester la découverte"))
+    return screen(card("Fournisseur d’identité",intro+action_form(s,url,fields+confirmation,"Enregistrer et tester la découverte")))
 
 
 def sso_log_body(rows,*,node="",url="/admin/sso/logs",format_date=stamp,site_access=False,note=""):
@@ -591,75 +557,7 @@ def sso_log_body(rows,*,node="",url="/admin/sso/logs",format_date=stamp,site_acc
         cells.append([h(format_date(row.get("ts"))),h(row.get("ip")),
             h("Site "+str(row.get("target") or "")) if site_access and row.get("action")=="vhost-sso.login" else "Administration",
             h(row.get("user")),h(details.get("stage","Connexion")),
-            '<span class="state '+("ok" if row.get("ok") else "err")+'">'+("OK" if row.get("ok") else "Échec")+'</span>',reason])
+            tag("OK","ok") if row.get("ok") else tag("échec","crit"),reason])
     intro=paragraphs("Derniers événements SSO"+(" du nœud "+node if node else "")+".")+a(url,"Actualiser")
     if note: intro+=paragraphs(note)
-    return card("Journal SSO",intro+table(["Date et heure","Adresse IP","Accès","Compte","Étape","Résultat","Rôle ou motif"],cells))
-
-
-def access_body(s,policy,*,client,confirmation="",note="",url="/admin/access-https"):
-    """Interface de la politique HTTPS simple (port d'administration/API)."""
-    restricted=policy.get("mode")=="restricted"
-    fields=hidden("stamp",policy["stamp"])
-    for value,label in (("open","Tous les réseaux routés"),("restricted","Sous-réseaux autorisés")):
-        fields+='<label class="selection"><input type="radio" name="mode" value="'+h(value)+'" '+('checked' if restricted==(value=="restricted") else '')+'>'+h(label)+'</label>'
-    fields+='<label>Sous-réseaux IPv4 ou IPv6 (un par ligne)<textarea name="networks" rows="5" maxlength="1024" placeholder="192.168.10.0/24">'+h("\n".join(policy.get("networks") or []))+'</textarea></label>'
-    return card("Réseaux autorisés sur le port HTTPS",paragraphs("Adresse de votre poste : "+str(client or "non disponible"))+
-        paragraphs("La liste s’applique uniquement en mode Sous-réseaux autorisés. Ajouter les réseaux des clients qui utilisent ce port.")+
-        (paragraphs(note) if note else "")+action_form(s,url,fields+confirmation,"Appliquer la politique HTTPS"))
-
-
-def proxy_access_body(s,status,*,client,port,cluster=False,url="/admin/access",acm_url="/admin/acm"):
-    """Extension reverse-proxy : réseau admin, applications et chemins internes.
-    Les trois listes sont distinctes et leur déploiement reste transactionnel
-    sous le contrôle du produit. Aucun paramètre réseau n'est appliqué ici.
-    """
-    error=status.get("error")
-    policy=status.get("access") or {}
-    fields=""
-    reserved={int(port),int(policy.get("edl_port") or 0)}
-    ports=", ".join(str(p) for p in status.get("ports",[]) if p not in reserved) or "80, 443"
-    for field,label,rows in (
-        ("admin_networks",f"Réseaux d’administration (interface :{port} – votre adresse : {client})",5),
-        ("client_networks",f"Réseaux clients (ports {ports}) – 0.0.0.0/0 = tout le monde ; le port d’administration n’en fait pas partie",5),
-        ("internal_networks","Réseaux internes des chemins réservés – vide = réseaux d’administration",4)):
-        fields+='<label>'+h(label)+'<textarea name="'+field+'" rows="'+str(rows)+'">'+h("\n".join(policy.get(field) or []))+'</textarea></label>'
-    if policy.get("acm_sources"):
-        fields+=paragraphs("Adresses ACM autorisées automatiquement pour la vérification TLS (pare-feu seulement) : "+", ".join(policy["acm_sources"]))+a(acm_url,"Certificats depuis ACM")
-    # Same force=on contract as the historical handler.
-    fields+=check("Je confirme même si mon adresse n’est pas dans les réseaux d’administration","force")
-    fields+=paragraphs("Nginx filtre les requêtes et firewalld filtre les connexions. Les réseaux internes doivent aussi figurer dans les réseaux clients. Garder un accès console de secours.")
-    form=action_form(s,url,fields,"Appliquer sur les deux nœuds" if cluster else "Appliquer")
-    form=form.replace('class="row admin-shared-form"','class="row admin-shared-form" data-confirm="Appliquer cette politique (Nginx + firewalld) ?"',1)
-    return ('<div class="flash err">'+h(error)+'</div>' if error else '')+card("Politique d’accès HTTPS",form)
-
-
-def network_body(s,state,*,confirmation="",url="/admin/reseau"):
-    fields=state["fields"]
-    pending=state.get("pending")
-    body=card("Interface réseau",definition([("Interface",state["device"]),("IPv4",fields.get("ipv4.addresses")),("Passerelle",fields.get("ipv4.gateway")),("IPv6",fields.get("ipv6.addresses"))]))
-    if pending:
-        return body+card("Confirmation de la modification",
-            paragraphs("Reconnecte-toi sur la nouvelle adresse et confirme avant "+stamp(pending["expires"])+". Sans confirmation, les réglages précédents sont rétablis.")+
-            action_form(s,url,hidden("action","confirm")+hidden("id",pending["id"]),"Confirmer")+
-            action_form(s,url,hidden("action","rollback")+hidden("id",pending["id"]),"Annuler et rétablir"))
-    def split(field):
-        addr=(fields.get(field) or "").split(",")[0].strip()
-        ip,sep,pfx=addr.partition("/")
-        return ip,pfx
-    def dns(field,n):
-        values=(fields.get(field) or "").replace(","," ").split()
-        return values[n] if len(values)>n else ""
-    ip,pfx=split("ipv4.addresses");ip6,pfx6=split("ipv6.addresses")
-    inputs=hidden("action","apply")+hidden("stamp",state["stamp"])
-    for label,key,value,required in (
-        ("Adresse IPv4","node1_ip",ip,True),("Préfixe IPv4","prefix",pfx or "24",True),
-        ("Passerelle IPv4","gateway",fields.get("ipv4.gateway",""),True),
-        ("DNS 1","dns1",dns("ipv4.dns",0),True),("DNS 2","dns2",dns("ipv4.dns",1),False),
-        ("NTP 1","ntp1",(state.get("ntp") or [""])[0],False),("NTP 2","ntp2",(state.get("ntp") or ["",""])[1] if len(state.get("ntp") or [])>1 else "",False)):
-        inputs+=input_(label,key,value,required=required)
-    inputs+=select("IPv6","ipv6",(("disabled","Désactivé"),("static","Statique")),"static" if fields.get("ipv6.method")=="manual" else "disabled")
-    for label,key,value in (("Adresse IPv6","node1_ip6",ip6),("Préfixe IPv6","prefix6",pfx6 or "64"),("Passerelle IPv6","gateway6",fields.get("ipv6.gateway","")),("DNS IPv6 1","dns6_1",dns("ipv6.dns",0)),("DNS IPv6 2","dns6_2",dns("ipv6.dns",1))):
-        inputs+=input_(label,key,value,required=False)
-    return body+card("Modifier la configuration réseau",paragraphs("Configuration statique. La console HTTPS reste au port habituel. Le retour arrière est automatique après cinq minutes sans confirmation.")+
-        action_form(s,url,inputs+confirmation+confirm("Appliquer les nouveaux paramètres"),"Appliquer"))
+    return screen(card("Journal SSO",intro+table(["Date et heure","Adresse IP","Accès","Compte","Étape","Résultat","Rôle ou motif"],cells)))

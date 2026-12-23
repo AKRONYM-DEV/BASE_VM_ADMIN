@@ -100,5 +100,27 @@ section.admin-group { background:none; border:0; border-radius:0; padding:0; mar
 .admin-screen ul.checks-list > li:last-child { border-bottom:0; }
 .admin-screen ul.checks-list details { margin:4px 0 0; }
 .admin-screen ul.checks-list summary { font-size:.84rem; }
-@media (max-width:1000px) { .admin-screen .cols { grid-template-columns:minmax(0,1fr); gap:0; } }
+.admin-screen .cols.wide-left { grid-template-columns:minmax(0,2fr) minmax(0,1fr); }
+.admin-screen .cols.wide-left .card:last-child .tbl { min-width:0; }
+.admin-screen form.admin-form > details { width:100%; margin:0; }
+.admin-screen form.admin-form > .table-wrap { width:100%; }
+.admin-screen form.admin-form label.wide { display:flex; flex-direction:column; gap:4px; width:100%; font-weight:650; }
+.admin-screen form.admin-form label small { color:var(--muted); font-weight:400; }
+.admin-screen form.admin-form textarea { width:100%; margin:0; font-family:ui-monospace,Consolas,monospace; font-size:.88rem; }
+.admin-screen form.admin-form input[readonly] { background:var(--wine-hover); color:var(--muted); }
+.admin-screen form.admin-form > .flash { width:100%; margin:0; }
+.admin-screen .checks-row { display:flex; flex-wrap:wrap; gap:8px 18px; }
+.admin-screen .checks-row label.cb { display:flex; flex-direction:row; align-items:center; gap:6px; margin:0; font-weight:400; }
+.admin-screen .checks-row label.cb input { width:auto; margin:0; accent-color:var(--wine); }
+.admin-screen .admin-filter { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; margin:0 0 20px; }
+.admin-screen .admin-filter label { display:flex; flex-direction:column; gap:4px; margin:0; font-weight:650; flex:0 1 220px; }
+.admin-screen .admin-filter input, .admin-screen .admin-filter select { width:100%; margin:0; }
+.admin-screen td details { margin:4px 0; }
+.admin-screen td details > summary, .admin-screen .tbl .nowrap { white-space:nowrap; }
+.admin-screen form.admin-form textarea { padding:9px 11px; border-radius:7px; }
+.admin-screen select { max-width:100%; }
+.admin-screen td details form.admin-form { margin:8px 0; min-width:220px; }
+.admin-screen td p { margin:0 0 4px; }
+@media (max-width:1000px) { .admin-screen .cols.wide-left { grid-template-columns:minmax(0,1fr); } .admin-screen .cols { grid-template-columns:minmax(0,1fr); gap:0; } }
 @media (max-width:650px) { .admin-screen .card { padding:15px; } }
+.admin-screen .tbl th { white-space:nowrap; }

@@ -39,3 +39,15 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   setTimeout(poll, delay());
 });
+/* Compte à rebours de confirmation (Administration › Réseau). */
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll(".admin-screen [data-countdown]").forEach(item => {
+    const end = Date.now() + Number(item.dataset.countdown) * 1000;
+    const tick = () => {
+      const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+      item.textContent = left >= 60 ? `${Math.floor(left / 60)} min ${String(left % 60).padStart(2, "0")} s` : `${left} s`;
+      if (left) setTimeout(tick, 1000);
+    };
+    tick();
+  });
+});
