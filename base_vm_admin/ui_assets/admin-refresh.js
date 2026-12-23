@@ -1,6 +1,10 @@
 "use strict";
 /* Suivi d'une opération sur un écran commun : l'écran se met à jour seul et supporte le redémarrage de l'interface.
    Actif seulement si l'écran contient [data-autorefresh] (délai en secondes). */
+document.addEventListener("click", event => {
+  const button = event.target.closest(".admin-screen [data-ask]");
+  if (button && button.form && button.form.checkValidity() && !window.confirm(button.dataset.ask)) event.preventDefault();
+});
 document.addEventListener("DOMContentLoaded", () => {
   const marker = () => document.querySelector(".admin-screen [data-autorefresh]");
   if (!marker()) return;

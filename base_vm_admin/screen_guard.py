@@ -12,6 +12,7 @@ MARKERS = {
     "Version et mises à jour": ("Rechercher les versions<", "Rechercher les correctifs<", "Installer la sécurité", "> Puis mettre à jour "),
     "Installation Cortex": ("1. Archive d’installation", "1. Archive d'installation"),
     "Support et diagnostic": ("Démarrer la capture<",),
+    "Comptes locaux": ("si nouveau mot de passe", "Scanner ce code avec", 'name="new2"'),
     "Outil DNS": ('name="transport"',),
 }
 

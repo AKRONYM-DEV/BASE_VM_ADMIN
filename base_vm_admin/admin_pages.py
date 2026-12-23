@@ -514,14 +514,6 @@ def support_body(nodes, s, *, url="/admin/support", submit=None, download=None, 
 
     return screen(body + node_cards([one(name, st) for name, st in nodes]) + refresh_note(url, running))
 
-def password_body(s,*,url='/admin/users'):
-    body=card("Compte local admin",paragraphs("Compte administrateur unique. Le changement de mot de passe ferme toutes les sessions.")+
-        action_form(s,url,input_("Mot de passe actuel","current",kind="password",maxlen=256)+
-            input_("Nouveau mot de passe (14 caractères minimum)","password",kind="password",maxlen=256)+
-            input_("Confirmer le nouveau mot de passe","confirmation",kind="password",maxlen=256),"Modifier le mot de passe"))
-    return body
-
-
 def dns_body(s, form=None, result=None, *, nodes=(), types=None, url="/admin/dns", servers=()):
     """DNS commun : sélection du nœud seulement si l'adaptateur la supporte.
 
@@ -671,24 +663,3 @@ def network_body(s,state,*,confirmation="",url="/admin/reseau"):
         inputs+=input_(label,key,value,required=False)
     return body+card("Modifier la configuration réseau",paragraphs("Configuration statique. La console HTTPS reste au port habituel. Le retour arrière est automatique après cinq minutes sans confirmation.")+
         action_form(s,url,inputs+confirmation+confirm("Appliquer les nouveaux paramètres"),"Appliquer"))
-
-
-def local_accounts_body(s,accounts,*,current,confirmation="",url="/admin/users"):
-    rows=[]
-    for account in accounts:
-        name=account["name"]
-        ops=""
-        if name!="admin" and name!=current:
-            ops=action_form(s,url,hidden("action","delete")+hidden("username",name)+confirmation+confirm("Supprimer ce compte"),"Supprimer","inline")
-        rows.append([h(name),h("Compte de secours" if name=="admin" else "Administrateur"),h("Actif" if account.get("mfa") else "Non configuré"),ops])
-    create=hidden("action","create")+input_("Identifiant","username",maxlen=64)+input_("Mot de passe","password",kind="password",maxlen=256)+input_("Confirmation","confirmation",kind="password",maxlen=256)+confirmation
-    return card("Comptes locaux",table(["Identifiant","Rôle","MFA","Action"],rows))+card("Ajouter un administrateur",action_form(s,url,create,"Créer"))
-
-
-def mfa_body(s,enabled,*,secret="",confirmation="",url="/admin/mfa"):
-    if enabled:
-        return card("Double authentification locale",paragraphs("MFA actif. Chaque code ne peut être utilisé qu’une seule fois.")+action_form(s,url,hidden("action","disable")+confirmation+confirm("Désactiver le MFA"),"Désactiver"))
-    if secret:
-        return card("Associer une application TOTP",paragraphs("Dans l’application d’authentification, créer un compte TOTP (6 chiffres, 30 secondes) avec cette clé :")+
-          '<p class="token">'+h(secret)+'</p>'+action_form(s,url,hidden("action","enable")+confirmation+input_("Premier code","new_code",maxlen=6),"Activer"))
-    return card("Double authentification locale",paragraphs("Ajouter un second facteur TOTP au compte local.")+action_form(s,url,hidden("action","prepare")+confirmation,"Configurer"))
