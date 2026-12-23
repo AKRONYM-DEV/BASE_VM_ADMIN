@@ -62,8 +62,10 @@ def check(label,name,on=False):
     return '<label class="confirmation"><input type="checkbox" name="'+h(name)+'" value="on" '+('checked' if on else '')+'> '+h(label)+'</label>'
 
 
-def reauth_field():
-    return input_("Mot de passe administrateur actuel","current",kind="password",maxlen=256)
+def reauth_field(account=""):
+    """account : compte connecté. C'est son propre mot de passe qui est attendu, pas celui du compte « admin »."""
+    label="Mot de passe de votre compte « "+account+" »" if account else "Mot de passe administrateur actuel"
+    return input_(label,"current",kind="password",maxlen=256).replace("<input ",'<input autocomplete="current-password" ',1)
 
 def message(status):
     if not status: return paragraphs("Aucune opération enregistrée.")
@@ -79,7 +81,7 @@ def acm_body(st,s,*,job='',url='/admin/acm',confirmation=None):
     body=card("Abonnement HTTPS à ACM",paragraphs("Créer une fiche de déploiement Web TLS dans ACM pour le certificat de cette VM. Vérification du nom DNS et de l’empreinte avant installation ; renouvellement automatique toutes les 5 minutes.")+
         action_form(s,url,hidden("action","save")+check("Activer la récupération automatique","enabled",cfg.get("enabled"))+
             input_("URL de récupération ACM","url",cfg.get("url",""),maxlen=1024)+input_("Nom DNS de la fiche (wildcard accepté)","host",cfg.get("host",""),maxlen=253)+
-            input_("Jeton ACM (laisser vide pour le conserver sur la même URL)","token",kind="password",required=not st.get("token_set"),maxlen=43)+
+            input_("Jeton ACM (laisser vide pour le conserver sur la même URL)","token",kind="password",required=not st.get("token_set"),maxlen=43).replace("<input ",'<input autocomplete="off" ',1)+
             '<label class="pem">CA HTTPS d’ACM (PEM public, facultatif)<textarea name="acm_ca" rows="5" maxlength="65536">'+h(cfg.get("acm_ca",""))+'</textarea></label>'+
             (reauth_field() if confirmation is None else confirmation),"Enregistrer"))
     body+=card("Synchronisation",message(st.get("last"))+action_form(s,url,hidden("action","sync")+confirm("Vérifier et appliquer le certificat ACM"),"Synchroniser maintenant")+job)

@@ -128,6 +128,11 @@ class Updates(unittest.TestCase):
 
 
 class Identity(unittest.TestCase):
+    def test_password_field_names_the_account(self):
+        self.assertIn("Mot de passe de votre compte « julien »", pages.reauth_field("julien"))
+        self.assertNotIn(BAD, pages.reauth_field(BAD))
+        self.assertIn('autocomplete="current-password"', pages.reauth_field())
+
     def test_button_waits_for_the_sso_confirmation(self):
         wait = pages.sso_confirmation("/admin/confirm-sso?next=/admin/acm")
         self.assertIn("<button class=\"btn primary\" disabled>Enregistrer", pages.acm_body({}, S, confirmation=wait))

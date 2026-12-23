@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.7.11
+
+- Confirmation d'identité : le champ nomme le compte connecté, dont le mot de passe est attendu (`reauth_field(account)`).
+
 ## 0.7.10
 
 - **Parcours de mise à jour unique, d'après ACM** : rechercher, lire les notes, confirmer une fois, suivre, lire le résultat.
