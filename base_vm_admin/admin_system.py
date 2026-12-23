@@ -430,7 +430,7 @@ def security_body(s, *, url="/admin/security", secrets=None, mfa=None, ssh=(), r
     secrets : {"files" [noms], "nodes" [(nom, {"tpm2", "device", "states" {fichier: état}, "level"} ou {"error"})], "intro", "notes" [texte]} ;
     mfa : {"required" (None si non réglable), "without" [comptes], "account_url"} ; ssh : [(nom, {"key_only", "users"} ou {"error"})] ;
     restrict : SSH réservé aux réseaux d'administration (None si non géré) ; checks : [(nom, {"checks"} ou {"error"})] ;
-    submit : opération (reencrypt, totp, ssh_restrict, ssh_key_only) -> vrai si proposée."""
+    submit : opération (reencrypt, totp, ssh_restrict) -> vrai si proposée."""
     can = (lambda op: False) if readonly else submit or (lambda op: False)
     out = ""
     if secrets:
@@ -470,11 +470,7 @@ def security_body(s, *, url="/admin/security", secrets=None, mfa=None, ssh=(), r
             [h(name), h(st["error"]), ""] if st.get("error") else
             [h(name), tag("clé uniquement", "ok") if st.get("key_only") else tag("mot de passe accepté", "warn"), h(", ".join(st.get("users") or []) or "—")]
             for name, st in ssh])
-        if can("ssh_key_only"):
-            body += buttons(s, url, "", [
-                ("ssh_key_only_on", "Clé uniquement", "", "Interdire les mots de passe et root en SSH ? Vérifier d’abord la connexion par clé."),
-                ("ssh_key_only_off", "Autoriser les mots de passe", "", "")])
-        body += "<p>" + a("/admin/ssh", "Inventaire, clés et durcissement : Administration › SSH") + "</p>"
+        body += "<p>" + a("/admin/ssh", "Clés, clé uniquement et bonnes pratiques : Administration › SSH") + "</p>"
         cards.append(card("Accès SSH", body + muted("La console de la VM reste toujours utilisable.")))
     if cards:
         out += '<div class="cols">' + "".join(cards) + "</div>"

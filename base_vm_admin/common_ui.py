@@ -135,7 +135,8 @@ def document(title, body, *, product, name, subtitle, version, node="", csrf=Non
     if authenticated:
         who = f'<strong>{h(user)}</strong><small>{h(role)}</small>'
         who = f'<a href="{h(account_url)}" class="who">{who}</a>' if account_url else f'<span class="who">{who}</span>'
-        acc = (f'<div class="account">{who}<form method="post" action="/logout">'
+        mine = f'<a href="{h(account_url)}" class="mine">Mon compte</a>' if account_url else ""
+        acc = (f'<div class="account">{who}{mine}<form method="post" action="/logout">'
                f'<input type="hidden" name="csrf" value="{h(csrf)}"><button>Se déconnecter</button></form></div>')
     badge = f'<div class="node-pill" title="Nœud qui sert cette interface"><span class="dot"></span><span>{h(node)}</span></div>' if authenticated and node else ""
     topbar = chrome_header(product, name, subtitle, linked=authenticated, badge=badge, account=acc)

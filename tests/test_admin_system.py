@@ -123,7 +123,7 @@ class Security(Safe):
                                 mfa={"required": True, "without": [BAD], "account_url": "/account"}, ssh=[("a", {"key_only": True, "users": ["x"]}), ("b", {"error": BAD})],
                                 restrict=False, checks=[("a", {"checks": [{"label": BAD, "state": "ok", "detail": ""}]})], submit=lambda op: True)
         self.check(html)
-        for value in ("reencrypt", "totp", "ssh_restrict", "ssh_key_only_on"):
+        for value in ("reencrypt", "totp", "ssh_restrict"):
             self.assertIn('value="' + value + '"', html)
         quiet = ui.security_body(S, mfa={"required": None, "without": [], "account_url": "/a"}, ssh=[("a", {"users": []})], checks=[("a", {"checks": []})])
         self.assertNotIn("<form", quiet)

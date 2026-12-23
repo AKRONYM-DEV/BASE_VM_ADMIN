@@ -276,7 +276,8 @@ def ssh_body(nodes, s, *, product, config_file, url="/admin/ssh", submit=None, d
         head += " " + (tag("clé uniquement", "ok") if inv.get("hardening") else tag("mot de passe accepté", "warn"))
         findings = "".join(
             "<li>" + tag(_SSH_LEVELS[f["level"]][1], _SSH_LEVELS[f["level"]][0]) + " " + h(f["title"])
-            + (' <span class="muted">— ' + h(f["fix"]) + "</span>" if f.get("fix") else "") + "</li>"
+            + (' <span class="muted">— ' + h(f["fix"]) + "</span>" if f.get("fix") else "")
+            + (' <a href="#ssh-fix">Corriger</a>' if f.get("auto") and not readonly else "") + "</li>"
             for f in inv.get("findings") or () if f.get("level") in _SSH_LEVELS)
         sshd = "".join("<tr><td><code>" + h(k) + "</code></td><td>" + h(v) + "</td></tr>"
                        for k, v in (inv.get("sshd") or {}).items())
@@ -331,16 +332,20 @@ def ssh_body(nodes, s, *, product, config_file, url="/admin/ssh", submit=None, d
               + "> J’ai testé la connexion par clé " + where + "</label>")
     hardened = [bool(inv.get("hardening")) for _, inv in nodes if not (inv.get("error") and not inv.get("accounts"))]
     # Avec un pair, son état n'est pas connu ici : les deux actions restent proposées.
-    controls = "" if hardened and all(hardened) and not peer else post("harden-on", tested, "Activer « Clé uniquement »", primary=True,
+    update = bool(hardened) and all(hardened) and any(inv.get("fixable") for _, inv in nodes)
+    controls = post("harden-on", tested, "Appliquer les bonnes pratiques", primary=True,
+                    ask="Retirer les algorithmes faibles et limiter SSH aux administrateurs") if update else ""
+    controls += "" if update or hardened and all(hardened) and not peer else post("harden-on", tested, "Activer « Clé uniquement »", primary=True,
                                                                        ask="Interdire root et les mots de passe en SSH")
     if any(hardened) or peer:
-        controls += post("harden-off", "", "Réautoriser les mots de passe", ask="Réautoriser les mots de passe en SSH")
+        controls += post("harden-off", "", "Réautoriser les mots de passe", ask="Réautoriser les mots de passe en SSH et retirer toutes ces règles")
     body += ('<div class="cols"><section class="card"><h2>1. Clé de connexion d’un administrateur</h2><p class="muted">'
              "Paire ed25519 : la clé publique est autorisée pour le compte, la clé privée est remise une seule fois "
              "(OpenSSH et PuTTY .ppk) puis oubliée. Jamais de clé pour root ni pour un compte de service.</p>" + keys
-             + '</section><section class="card"><h2>2. Connexion par clé uniquement</h2><p class="muted">Fichier <code>'
+             + '</section><section class="card" id="ssh-fix"><h2>2. Clé uniquement et bonnes pratiques</h2><p class="muted">Fichier <code>'
              + h(config_file) + "</code> : root, mots de passe et clavier interactif interdits, 3 essais, 30 secondes, X11, "
-             "tunnels et redirections désactivés. <code>sshd -t</code> avant rechargement ; les sessions ouvertes restent.</p>"
+             "tunnels et redirections désactivés, algorithmes faibles retirés, accès limité aux admins et aux comptes de service qui "
+             "ont une clé. <code>sshd -t</code> avant rechargement, retour en arrière en cas de refus ; les sessions ouvertes restent.</p>"
              '<p class="muted">Garde-fou : un compte sudo doit avoir une clé et s’être connecté avec elle dans les 30 derniers '
              "jours, ou la case de test doit être cochée. La console de la VM reste toujours utilisable.</p>" + controls + "</section></div>")
     return '<div class="admin-screen">' + body + "</div>"

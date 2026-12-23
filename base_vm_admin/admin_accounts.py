@@ -32,10 +32,11 @@ def allowed_actions(account, roles):
 
 
 def users_body(accounts, s, *, current, roles=("admin", "lecteur"), create_url="/admin/users/create", action_url=None, minimum=12, rules="",
-               note="", unlock="", manage=True):
+               note="", unlock="", manage=True, account_url=""):
     """accounts : {"name", "role", "mfa", "last_login", "disabled", "must_change", "denied", "note"}.
 
     unlock : confirmation d'identité à faire une fois avant de modifier (les boutons restent inactifs d'ici là) ;
+    account_url : page « Mon compte », proposée dans la colonne 2FA de la personne connectée ;
     manage : False si le produit n'a qu'un compte local (tableau seul)."""
     action_url = action_url or (lambda name: "/admin/users/" + name + "/action")
     locked = bool(unlock)
@@ -46,7 +47,9 @@ def users_body(accounts, s, *, current, roles=("admin", "lecteur"), create_url="
         state = (("désactivé", "crit") if account.get("disabled") else ("mot de passe à changer", "warn") if account.get("must_change") else ("actif", "ok"))
         row = ["<strong>" + h(name) + "</strong>" + (' <span class="muted">(vous)</span>' if name == current else "")
                + ("<br><small>" + h(account["note"]) + "</small>" if account.get("note") else ""),
-               h(account.get("role", "admin")), tag("TOTP", "ok") if account.get("mfa") else "—"]
+               h(account.get("role", "admin")), (tag("TOTP", "ok") if account.get("mfa") else "—")
+               + (' <a class="nowrap" href="' + h(account_url) + '">' + ("Gérer" if account.get("mfa") else "Configurer") + "</a>"
+                  if account_url and name == current else "")]
         if seen:
             row.append(h(when(account.get("last_login"))))
         row.append(tag(*state))

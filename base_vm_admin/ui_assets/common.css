@@ -124,3 +124,9 @@ section.admin-group { background:none; border:0; border-radius:0; padding:0; mar
 @media (max-width:1000px) { .admin-screen .cols.wide-left { grid-template-columns:minmax(0,1fr); } .admin-screen .cols { grid-template-columns:minmax(0,1fr); gap:0; } }
 @media (max-width:650px) { .admin-screen .card { padding:15px; } }
 .admin-screen .tbl th { white-space:nowrap; }
+
+/* Accès à « Mon compte » (mot de passe, 2FA) : visible aussi sur téléphone, où le nom est masqué. */
+.account .mine { color:var(--paper); border:1px solid #f3dfe6; border-radius:7px; padding:7px 13px; text-decoration:none; white-space:nowrap; }
+.account .mine:hover { background:var(--wine-dark); }
+@media (max-width:650px) { .topbar .account { gap:8px; } .account .mine, .topbar .account button { padding:7px 10px; } }
+.nowrap { white-space:nowrap; }
