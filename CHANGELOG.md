@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.7.12
+
+- `acm_client` : les fiches ACM de type ARP (`/api/arp/…`) sont acceptées en plus des fiches Web (`/api/web-tls/…`). La source qui
+  couvre le nom de la VM est choisie automatiquement. Refus d'ACM expliqués (jeton, coffre, accès HTTPS, CA).
+
 ## 0.7.11
 
 - Confirmation d'identité : le champ nomme le compte connecté, dont le mot de passe est attendu (`reauth_field(account)`).
