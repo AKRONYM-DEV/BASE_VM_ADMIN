@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.7.9
+
+- Écrans **Alertes**, **Certificat HTTPS** et **Version et mises à jour** uniques pour ACM, ARP et AkroSOC
+  (`admin_operations.py`). Remplacent `notifications_body`, `certificate_body`, `updates_body` et `system_content`.
+- Alertes : formulaire, règles et envois (SMTP, Teams, SNMP, PRTG) désormais communs aux trois produits. Un produit
+  n'affiche que ses options ; un champ absent conserve sa valeur. Causes d'échec lisibles, sans secret.
+- Changer de serveur SMTP ou de compte demande de saisir à nouveau le mot de passe. Compte SMTP sans TLS refusé.
+- `screen_guard` : garde-fou de CI qui signale un écran commun redessiné dans un produit.
+
 ## 0.7.8
 
 - **Signature des versions supprimée** partout (socle, produits, OVA, installateur Rocky), ainsi que les modes

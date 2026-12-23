@@ -1,6 +1,7 @@
 import re
 import unittest
 from base_vm_admin import admin_catalog as catalog, common_ui, admin_pages as pages, access_policy, network, oidc
+from base_vm_admin import admin_operations as operations, notifications
 
 
 class Catalog(unittest.TestCase):
@@ -103,7 +104,7 @@ class CommonPages(unittest.TestCase):
 
     def test_secret_free_html_and_asset(self):
         cfg={"email":{"username":"login","host":"mail.example.test"},"secrets":{"smtp_password":"SECRET!","teams_url":"SECRET!"}}
-        html=pages.notifications_body({"config":cfg},self.s,product="Test")
+        html=operations.alerts_body(notifications.merged(cfg),self.s,product="Test",features=("push",),stored={"smtp_password":True})
         self.assertNotIn("SECRET!",html)
         self.assertIn('name="smtp_password"',html)
         self.assertIn('name="teams_url"',html)

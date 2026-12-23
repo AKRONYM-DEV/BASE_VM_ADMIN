@@ -10,11 +10,10 @@ import smtplib
 import socket
 import ssl
 import struct
-import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email.message import EmailMessage
+from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -83,19 +82,24 @@ def parse_form(values, current, hostname):
     if config["critical_days"] > config["warn_days"]:
         raise AlertError("Le seuil critique doit être inférieur ou égal au seuil d'avertissement.")
     config["reminder_hours"] = number("reminder_hours", 1, 720)
-    config["maintenance_hours"] = number("maintenance_hours", 1, 168)
+    if "maintenance_hours" in values:
+        config["maintenance_hours"] = number("maintenance_hours", 1, 168)
     config["backend_checks"] = values.get("backend_checks") == "on"
     res = config["resources"]
-    res["enabled"] = values.get("resources_enabled") == "on"
+    # Un produit n'affiche que les seuils qui le concernent : un champ absent conserve sa valeur.
+    if "resource_minutes" in values:
+        res["enabled"] = values.get("resources_enabled") == "on"
+        res["minutes"] = number("resource_minutes", 5, 60)
+        if res["minutes"] not in (5, 10, 15, 30, 60):
+            raise AlertError("Durée des ressources : 5, 10, 15, 30 ou 60 minutes.")
     for metric in ("cpu", "memory", "disk"):
-        for level in ("warn", "critical"):
-            field = metric + "_" + level
-            res[field] = number(field, 1, 100)
-        if res[metric + "_warn"] >= res[metric + "_critical"]:
+        fields = [metric + "_warn", metric + "_critical"]
+        if not any(name in values for name in fields):
+            continue
+        for name in fields:
+            res[name] = number(name, 1, 100)
+        if res[fields[0]] >= res[fields[1]]:
             raise AlertError("%s : le seuil critique doit dépasser l'avertissement." % metric)
-    res["minutes"] = number("resource_minutes", 5, 60)
-    if res["minutes"] not in (5, 10, 15, 30, 60):
-        raise AlertError("Durée des ressources : 5, 10, 15, 30 ou 60 minutes.")
     email = config["email"]
     smtp_identity = tuple(email.get(k) for k in ("host","port","security","username"))
     email["enabled"] = values.get("email_enabled") == "on"
@@ -119,7 +123,7 @@ def parse_form(values, current, hostname):
     snmp["version"] = "3" if values.get("snmp_version") == "3" else "2c"
     snmp["targets"] = [host_port(x, 162) for x in re.split(r"[\s,;]+", values.get("snmp_targets") or "") if x][:10]
     snmp["user"] = (values.get("snmp_user") or "").strip()[:32]
-    oid = (values.get("snmp_base_oid") or DEFAULTS["snmp"]["base_oid"]).strip()
+    oid = (values.get("snmp_base_oid") or snmp["base_oid"]).strip()
     if not re.fullmatch(r"1\.3\.6\.1\.4\.1(\.\d{1,9}){1,20}", oid):
         raise AlertError("OID de base : sous 1.3.6.1.4.1 (numéro d'entreprise IANA).")
     snmp["base_oid"] = oid
@@ -172,7 +176,14 @@ def text_lines(notifications):
     return ["[%s] %s - %s" % (LABEL[s], kinds[k], m) for k, _, s, m in notifications]
 
 
+def context(product, name, url):
+    """Contexte minimal d'envoi : nom du produit, nom affiché (client ou FQDN) et adresse de l'écran Alertes."""
+    return SimpleNamespace(product=product, url=url, helo=name, settings=SimpleNamespace(client_id=name, admin_dns=name))
+
+
 def admin_url(ctx):
+    if getattr(ctx, "url", ""):
+        return ctx.url
     return "https://%s:%s/admin/alerts" % (ctx.settings.admin_dns or ctx.settings.vip, ctx.settings.admin_port)
 
 
@@ -188,11 +199,12 @@ def send_email(ctx, config, notifications):
     context = ssl.create_default_context()
     client = smtplib.SMTP_SSL(email["host"], email["port"], timeout=20, context=context) \
         if email["security"] == "ssl" else smtplib.SMTP(email["host"], email["port"], timeout=20)
+    helo = getattr(ctx, "helo", "")     # nom annoncé au serveur SMTP ; à défaut, celui de la VM
     with client:
-        client.ehlo()
+        client.ehlo(helo)
         if email["security"] == "starttls":
             client.starttls(context=context)
-            client.ehlo()
+            client.ehlo(helo)
         if email["username"]:
             client.login(email["username"], config["secrets"].get("smtp_password", ""))
         client.send_message(msg)
@@ -211,7 +223,7 @@ def send_teams(ctx, config, notifications):
         "content": {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard",
                     "version": "1.4", "body": body,
                     "actions": [{"type": "Action.OpenUrl", "title": "Ouvrir l'interface", "url": admin_url(ctx)}]}}]}
-    opener = build_opener(ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
+    opener = build_opener(ProxyHandler(), HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
     req = Request(url, data=json.dumps(card).encode(), headers={"Content-Type": "application/json"})
     try:
         with opener.open(req, timeout=20) as r:
@@ -342,6 +354,21 @@ def send_snmp(ctx, config, notifications):
 CHANNELS = {"email": send_email, "teams": send_teams, "snmp": send_snmp}
 
 
+def describe(error):
+    """Cause lisible, sans reprendre un texte qui pourrait contenir une adresse secrète."""
+    if isinstance(error, AlertError):
+        return str(error)[:200]
+    if isinstance(error, smtplib.SMTPAuthenticationError):
+        return "Authentification SMTP refusée (code %s)" % error.smtp_code
+    if isinstance(error, smtplib.SMTPResponseException):
+        return "Serveur SMTP : refus, code %s" % error.smtp_code
+    if isinstance(error, ssl.SSLCertVerificationError):
+        return "Certificat TLS du serveur non valide ou non approuvé"
+    if isinstance(error, OSError) and error.strerror:
+        return "%s : %s" % (type(error).__name__, error.strerror)
+    return "%s : échec de transmission" % type(error).__name__
+
+
 def dispatch(ctx, config, notifications, only=None):
     results = {}
     for name, sender in CHANNELS.items():
@@ -353,7 +380,7 @@ def dispatch(ctx, config, notifications, only=None):
             sender(ctx, config, notifications)
             results[name] = "ok"
         except (AlertError, smtplib.SMTPException, OSError, ValueError, UnicodeError) as e:
-            results[name] = "%s: %s" % (type(e).__name__, "Échec de transmission")
+            results[name] = describe(e)
     return results
 
 
@@ -409,3 +436,13 @@ def send_push(config, payload):
         conn.close()
 
 
+# ------------------------------------------------------------------ lecture par une sonde PRTG
+def new_prtg_token():
+    token = secrets.token_urlsafe(32)
+    return token, hashlib.sha256(token.encode()).hexdigest()
+
+
+def prtg_allowed(config, token):
+    digest = config["prtg"].get("token_digest")
+    return bool(digest and isinstance(token, str) and len(token) <= 64 and
+                hmac.compare_digest(digest, hashlib.sha256(token.encode("ascii", "replace")).hexdigest()))
