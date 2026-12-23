@@ -71,3 +71,28 @@ def verify_tag(git, tag):
     if git('show', commit + ':VERSION').strip() != tag[1:]:
         raise ReleaseError('VERSION ne correspond pas au tag.')
     return {'commit': commit}
+
+
+def version_key(value):
+    """Clé de tri d'une version (vX.Y.Z ou X.Y.Z, -beta.N avant la version stable) ; None si elle est invalide."""
+    match = TAG.fullmatch('v' + str(value or '').removeprefix('v'))
+    if not match:
+        return None
+    major, minor, patch, beta = match.groups()
+    return int(major), int(minor), int(patch), int(beta is None), int(beta or 0)
+
+
+def changelog(text):
+    """{version: notes} d'un CHANGELOG.md dont les titres sont « ## X.Y.Z »."""
+    result, current, rows = {}, None, []
+    for line in text.splitlines():
+        if line.startswith('## '):
+            if current:
+                result[current] = '\n'.join(rows).strip()
+            words = line[3:].split()
+            current, rows = (words[0] if words and version_key(words[0]) else None), []
+        elif current:
+            rows.append(line)
+    if current:
+        result[current] = '\n'.join(rows).strip()
+    return result

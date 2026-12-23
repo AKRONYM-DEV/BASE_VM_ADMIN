@@ -146,6 +146,8 @@ les opérations primaires continuent de passer par le mécanisme de navigation h
 
 `admin_operations.py` (0.7.9) contient `alerts_body`, `https_body` et `updates_body`. Le produit fournit l'état et une
 fonction qui donne, pour chaque opération, la route et les champs cachés, ou `None` si elle n'est pas permise.
+Parcours de mise à jour : ACM fait référence. Le produit masque toutes les actions pendant une opération, tient un
+historique avec résultat et sert `/static/admin-refresh.js` (sauf si sa politique interdit les scripts, comme ACM).
 `screen_guard.violations()` est à lancer dans les tests de chaque produit : il échoue si un écran commun est redessiné.
 
 `admin_pages.py` contient les écrans autonomes et les formulaires (sans FastAPI, état de base

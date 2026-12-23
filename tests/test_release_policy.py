@@ -55,5 +55,15 @@ class Release(unittest.TestCase):
                 policy.pinned_ssh(key, hosts)
 
 
+class Versions(unittest.TestCase):
+    def test_order_and_notes(self):
+        key = policy.version_key
+        self.assertEqual(sorted(["1.10.0", "v1.9.0", "1.10.0-beta.10", "1.10.0-beta.9"], key=key), ["v1.9.0", "1.10.0-beta.9", "1.10.0-beta.10", "1.10.0"])
+        self.assertIsNone(key("main"))
+        self.assertIsNone(key(None))
+        notes = policy.changelog("# Journal\n\n## 1.1.0\n\n- a\n\n## 1.0.0 (2026)\n- b\n## Divers\n- c\n")
+        self.assertEqual(notes, {"1.1.0": "- a", "1.0.0": "- b"})
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 0.7.10
+
+- **Parcours de mise à jour unique, d'après ACM** : rechercher, lire les notes, confirmer une fois, suivre, lire le résultat.
+  Les badges (nouvelle version, installée, en retard, dernière opération) sont calculés par le socle.
+- `admin-refresh.js` : l'écran se met à jour seul pendant une opération et reprend après le redémarrage de l'interface.
+- `release_policy.version_key()` et `changelog()` communs.
+- `updates_body` : l'opération `cluster` est remplacée par `install` avec la case de suivi (`follow`).
+
 ## 0.7.9
 
 - Écrans **Alertes**, **Certificat HTTPS** et **Version et mises à jour** uniques pour ACM, ARP et AkroSOC
