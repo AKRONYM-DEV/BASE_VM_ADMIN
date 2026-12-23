@@ -41,9 +41,9 @@ def snapshot(engine, mode, *, services=()):
             for label, args, expected in SECURITY:
                 probe(label, args, expected)
             if mode == "security":
-                rows.append({"label": "vTPM", "state": "info",
-                             "detail": "Présent (ne prouve pas le chiffrement des secrets)" if Path("/dev/tpmrm0").exists() else "Non détecté",
-                             "code": None})
+                present = Path("/dev/tpmrm0").exists()
+                rows.append({"label": "vTPM " + ("présent" if present else "absent"), "key": "vtpm", "state": "ok" if present else "info",
+                             "detail": "", "code": None})
             if mode == "verify":
                 for unit in services:
                     probe(unit, ("systemctl", "is-active", unit), "active")

@@ -186,7 +186,7 @@ def passive_states(product, *, cluster=False):
     """États informatifs du nœud ACM secondaire ; garde HA inchangée."""
     if normalize(product)!="ACM" or not cluster:
         raise ValueError("Profil secondaire réservé au cluster ACM.")
-    return {key: ("ok","Disponible ici") if key in ACM_PASSIVE_LOCAL else ("info","Via primaire")
+    return {key: ("info","Disponible ici") if key in ACM_PASSIVE_LOCAL else ("info","Via primaire")
             for key in route_map(product,cluster=True)}
 
 

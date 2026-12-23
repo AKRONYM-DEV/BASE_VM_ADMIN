@@ -73,14 +73,16 @@ def product_admin_tiles(product, *, role="admin", cluster=False, states=None, ro
     routes={entry.item.key:entry.route for entry in profile if entry.route}
     if not passive:
         routes.pop("audit",None)      # réuni avec l'historique, sauf sur un nœud secondaire où seul le journal est lisible
-    state={entry.item.key:("info",entry.partial) for entry in profile if entry.partial}
+    state={entry.item.key:("info",entry.partial) for entry in profile if entry.partial and not (states or route_states)}
     if passive:
         state.update(admin_catalog.passive_states(product,cluster=cluster))
     if route_states:
         state.update({key:route_states[path] for key,path in routes.items() if route_states.get(path)})
     state.update(states or {})
     groups=admin_catalog.grouped(product,role=role,cluster=cluster,include_missing=include_missing)
-    return "".join(f'<section class="admin-group"><h2>{h(title)}</h2>'
+    legend=('<p class="muted small state-legend"><span class="state ok">en ordre</span> <span class="state todo">à regarder</span> '
+            '<span class="state err">problème</span> <span class="state info">information ou non utilisé</span></p>') if states or route_states else ""
+    return legend+"".join(f'<section class="admin-group"><h2>{h(title)}</h2>'
                    + admin_tiles(routes,states=state,descriptions=descriptions,annotations=annotations,
                                  items=tuple(entry.item for entry in found),show_unavailable=include_missing)
                    + '</section>' for title,found in groups)
