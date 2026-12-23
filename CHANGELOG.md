@@ -5,6 +5,7 @@
 - **Parcours de mise à jour unique, d'après ACM** : rechercher, lire les notes, confirmer une fois, suivre, lire le résultat.
   Les badges (nouvelle version, installée, en retard, dernière opération) sont calculés par le socle.
 - `admin-refresh.js` : l'écran se met à jour seul pendant une opération et reprend après le redémarrage de l'interface.
+- Confirmation d'identité : le champ nomme le compte connecté, dont le mot de passe est attendu (`reauth_field(account)`).
 - Session SSO non confirmée : le bouton des formulaires concernés reste inactif (`sso_confirmation`).
 - `release_policy.version_key()` et `changelog()` communs.
 - `updates_body` : l'opération `cluster` est remplacée par `install` avec la case de suivi (`follow`).
