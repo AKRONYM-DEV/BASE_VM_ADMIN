@@ -7,6 +7,7 @@
   ayant des clés et comptes de service. Un compte qui reçoit une clé ensuite est ajouté automatiquement. Configuration refusée : l'état
   précédent est rétabli.
 - **« Mon compte » visible** dans le bandeau, aussi sur téléphone (`account_url`), et proposé dans la colonne 2FA de Comptes locaux.
+- **Comptes locaux : « Exiger la 2FA » compte par compte**, ou dès la création. La colonne 2FA affiche « exigée, à activer » en attendant.
 - Écran Sécurité : l'ancien réglage « Clé uniquement » est retiré, il vit dans Administration › SSH.
 
 ## 0.7.15

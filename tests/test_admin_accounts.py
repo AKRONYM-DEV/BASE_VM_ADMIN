@@ -20,6 +20,19 @@ class Users(unittest.TestCase):
         self.assertIn('value="reset_totp"', first)
         self.assertEqual(html.count('name="csrf"'), html.count("<form"))
 
+    def test_mfa_can_be_required_per_account(self):
+        rows = [{"name": "a", "mfa_required": False}, {"name": "b", "mfa_required": True}, {"name": "c", "mfa": True, "mfa_required": True}]
+        html = accounts.users_body(rows, S, current="", mfa_choice=True)
+        a, b, c = html.split("<strong>")[1:4]
+        self.assertIn('value="require_totp">Exiger la 2FA', a)
+        self.assertIn("exigée, à activer", b)
+        self.assertIn('value="release_totp"', b)
+        self.assertNotIn("exigée, à activer", c)
+        self.assertIn('type="checkbox" name="require_totp"', html)
+        old = accounts.users_body([{"name": "a"}], S, current="")           # produit qui ne sait pas l'exiger
+        self.assertNotIn("require_totp", old)
+        self.assertNotIn("release_totp", old)
+
     def test_locked_single_role_and_single_account(self):
         html = accounts.users_body([{"name": "a"}], S, current="", roles=("admin",), unlock=accounts.unlock_body(S, "<b>mdp</b>"))
         self.assertIn(" disabled>OK", html)
