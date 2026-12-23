@@ -80,7 +80,7 @@ def acm_body(st,s,*,job='',url='/admin/acm',confirmation=None):
     cfg=st.get("config",{})
     body=card("Abonnement HTTPS à ACM",paragraphs("Dans ACM, ouvrir la fiche qui délivre le certificat de cette VM, puis copier son URL et son jeton. Deux types de fiche conviennent : ARP (/api/arp/…) ou serveur Web (/api/web-tls/…). Le nom DNS, l’empreinte et la clé sont vérifiés avant installation. Contrôle automatique toutes les 5 minutes.")+
         action_form(s,url,hidden("action","save")+check("Activer la récupération automatique","enabled",cfg.get("enabled"))+
-            input_("URL de récupération ACM","url",cfg.get("url",""),maxlen=1024)+input_("Fiche ARP : nom de la source, ou vide pour choisir celle qui couvre cette VM. Fiche Web : nom DNS affiché dans ACM","host",cfg.get("host",""),required=False,maxlen=253)+
+            input_("URL de récupération ACM","url",cfg.get("url",""),maxlen=1024)+input_("Source ou nom DNS (à laisser vide avec une fiche ARP ; nom DNS affiché dans ACM avec une fiche Web)","host",cfg.get("host",""),required=False,maxlen=253)+
             input_("Jeton ACM (laisser vide pour le conserver sur la même URL)","token",kind="password",required=not st.get("token_set"),maxlen=43).replace("<input ",'<input autocomplete="off" ',1)+
             '<label class="pem">CA HTTPS d’ACM (PEM public, facultatif)<textarea name="acm_ca" rows="5" maxlength="65536">'+h(cfg.get("acm_ca",""))+'</textarea></label>'+
             (reauth_field() if confirmation is None else confirmation),"Enregistrer"))

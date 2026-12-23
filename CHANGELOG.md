@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.7.13
+
+- `acm_client` : avec une fiche ARP, un nom DNS couvert par un wildcard désigne aussi la source.
+
 ## 0.7.12
 
 - `acm_client` : les fiches ACM de type ARP (`/api/arp/…`) sont acceptées en plus des fiches Web (`/api/web-tls/…`). La source qui

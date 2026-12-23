@@ -71,15 +71,17 @@ def covers(name, host):
 
 
 def choose(sources, wanted, hostname):
-    """Source d'une fiche ARP : celle demandée (nom de la source ou nom DNS), sinon celle qui couvre le nom de la VM."""
+    """Source d'une fiche ARP : celle demandée (nom de la source, ou nom DNS couvert, wildcard compris), sinon celle qui couvre le nom de la VM."""
     names = ", ".join(str(item["label"]) for item in sources)[:200]
     if not sources:
         raise TaskError("Aucune source cochée dans la fiche ARP d'ACM.")
     if wanted:
         found = [item for item in sources if item["label"].lower() == wanted] or [
-            item for item in sources if wanted in [str(name).lower() for name in item["sans"]]]
+            item for item in sources if wanted in [str(name).lower() for name in item["sans"]]] or [
+            item for item in sources if any(covers(name, wanted) for name in item["sans"])]
         if not found:
-            raise TaskError(f"Source « {wanted} » absente de la fiche ACM. Sources délivrées : {names}.")
+            raise TaskError(f"Aucune source ACM ne s'appelle « {wanted} » ni ne couvre ce nom. Sources délivrées : {names}. "
+                            "Laisser le champ vide pour un choix automatique.")
     else:
         found = [item for item in sources if any(covers(name, hostname) for name in item["sans"])]
         exact = [item for item in found if hostname.lower() in [str(name).lower() for name in item["sans"]]]
