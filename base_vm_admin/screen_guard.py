@@ -13,6 +13,13 @@ MARKERS = {
     "Installation Cortex": ("1. Archive d’installation", "1. Archive d'installation"),
     "Support et diagnostic": ("Démarrer la capture<",),
     "Comptes locaux": ("si nouveau mot de passe", "Scanner ce code avec", 'name="new2"'),
+    "Réseau": ('name="gateway6"', "Vérifier les changements<", "Confirmer la nouvelle configuration<"),
+    "Accès HTTPS": ('name="client_networks"', 'name="admin_networks"', "Appliquer la politique"),
+    "Sauvegardes": ("Sauvegarder maintenant<", 'name="key" type="password"', "Changer de clé<"),
+    "Certificats depuis ACM": ('name="acm_ca"', 'name="service_ca"'),
+    "Sécurité": ('name="totp_admin"', 'name="ssh_restreint"', "Rechiffrer maintenant<"),
+    "Journal SSO": ("<th>Étape</th>",),
+    "Historique": ("Historique de configuration</h2>", "Journal d'audit <small"),
     "Outil DNS": ('name="transport"',),
 }
 

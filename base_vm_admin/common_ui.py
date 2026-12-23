@@ -71,6 +71,8 @@ def product_admin_tiles(product, *, role="admin", cluster=False, states=None, ro
     """
     profile=admin_catalog.entries(product,role=role,cluster=cluster,include_missing=include_missing)
     routes={entry.item.key:entry.route for entry in profile if entry.route}
+    if not passive:
+        routes.pop("audit",None)      # réuni avec l'historique, sauf sur un nœud secondaire où seul le journal est lisible
     state={entry.item.key:("info",entry.partial) for entry in profile if entry.partial}
     if passive:
         state.update(admin_catalog.passive_states(product,cluster=cluster))

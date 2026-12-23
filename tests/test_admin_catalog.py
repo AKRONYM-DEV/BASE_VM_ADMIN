@@ -42,7 +42,7 @@ class Catalog(unittest.TestCase):
         for p in catalog.PRODUCTS:
             for c in (False,True):
                 body=common_ui.product_admin_tiles(p,cluster=c)
-                self.assertEqual(set(re.findall(r'href="([^"]+)"',body)),set(catalog.route_map(p,cluster=c).values()))
+                self.assertEqual(set(re.findall(r'href="([^"]+)"',body)),set(catalog.route_map(p,cluster=c).values())-{"/admin/audit"})
                 self.assertNotIn("Non intégré",body)
         self.assertIn("Versions et audit",common_ui.product_admin_tiles("AKROSOC"))
         self.assertNotIn("Non intégré",common_ui.product_admin_tiles("AKROSOC",include_missing=True))
@@ -83,14 +83,6 @@ class CommonPages(unittest.TestCase):
                             confirmation='<input name="current">')
         self.assertNotIn('name="reader_users"',form)
         self.assertIn('name="current"',form)
-        access=pages.access_body(self.s,{"mode":"restricted","stamp":"<stamp>","networks":["192.0.2.0/24"]},client="192.0.2.1",
-                                 confirmation='<input name="code">')
-        self.assertIn('name="stamp" value="&lt;stamp&gt;"',access)
-        self.assertIn('name="code"',access)
-        self.assertIn('192.0.2.0/24',access)
-        proxy=pages.proxy_access_body(self.s,{"access":{"admin_networks":["192.0.2.0/24"]},"ports":[80,443,8443]},client="192.0.2.2",port=8443)
-        for name in ("admin_networks","client_networks","internal_networks","force"):
-            self.assertIn(f'name="{name}"',proxy)
         self.assertEqual(access_policy.parse_networks("192.0.2.0/24 192.0.2.0/24"),["192.0.2.0/24"])
         with self.assertRaises(ValueError): access_policy.parse_networks("192.0.2.3/24")
 

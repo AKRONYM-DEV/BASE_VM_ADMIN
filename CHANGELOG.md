@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.7.15
+
+- **Écrans Réseau, Accès HTTPS, Sauvegardes, Certificats depuis ACM, Sécurité et Historique uniques, d'après ARP**
+  (`admin_system.py`). Ils remplacent `network_body`, `access_body`, `proxy_access_body`, `backups_body`, `restore_body`, `acm_body`
+  et `security_body` d'`admin_pages`. Les moteurs réseau, pare-feu et sauvegarde ne changent pas : les archives existantes restent lisibles.
+- Réseau : les changements sont toujours montrés avant d'être appliqués ; compte à rebours de confirmation.
+- `appliance_network` : `state()` donne aussi l'état réel (adresses, routes, résolveurs, NTP).
+- `screen_guard` couvre ces écrans et le journal SSO.
+
 ## 0.7.14
 
 - **Comptes locaux et Mon compte : écrans uniques d'après ARP** (`admin_accounts.py`), avec code QR pour la 2FA.

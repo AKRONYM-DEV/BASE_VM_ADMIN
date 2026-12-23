@@ -70,8 +70,19 @@ class Standalone:
             for field,nm in (("ipv4.addresses","IP4.ADDRESS"),("ipv4.gateway","IP4.GATEWAY"),("ipv4.dns","IP4.DNS")):
                 live=run("nmcli","--escape","no","-g",nm,"device","show",saved["device"])
                 if live and live!="--":fields[field]=live.replace("\n",",")
-        return {"device":saved["device"],"fields":fields,"ntp":self.ntp(saved["chrony"]),"stamp":stamp,
+        return {"device":saved["device"],"fields":fields,"ntp":self.ntp(saved["chrony"]),"stamp":stamp,"live":self.live(),
                 "pending":{"expires":pending["expires"],"id":pending["id"],"new":pending["new"]} if pending else None}
+
+    @staticmethod
+    def live():
+        """État affiché seulement : une commande indisponible ne bloque pas l'écran."""
+        def show(*args):
+            try:return run(*args)
+            except (TaskError,OSError,subprocess.SubprocessError):return "indisponible"
+        try:resolv=Path("/etc/resolv.conf").read_text(errors="replace")[:2000]
+        except OSError:resolv="indisponible"
+        return {"addresses":show("ip","-br","address","show","scope","global"),"resolv":resolv,"ntp":show("chronyc","-n","sources"),
+                "routes":(show("ip","-4","route","show","default")+"\n"+show("ip","-6","route","show","default")).strip()}
 
     @staticmethod
     def ntp(text):
