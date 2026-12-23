@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.7.18
+
+- **Menu Administration : mêmes couleurs, mêmes règles et mêmes textes dans ACM, ARP et AkroSOC.** Vert : en ordre. Jaune : à regarder. Rouge : problème. Gris : information ou fonction non utilisée.
+- `admin_states.py` : règles communes (certificat, réseau, sauvegarde, mises à jour, 2FA, SSH, alertes…). Le produit ne fournit que des faits ; une lecture impossible est rouge, jamais verte.
+- La couleur neutre des étiquettes passe du bordeaux au gris : elle se confondait avec le rouge. Portée (cluster, mixte, local) en bleu.
+- Diagnostic vTPM : « vTPM présent » en vert, « vTPM absent » en information.
+
 ## 0.7.17
 
 - Comptes locaux : plus de confirmation d'identité avant de modifier un compte (`unlock` retiré), une session ouverte suffit.
