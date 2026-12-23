@@ -9,7 +9,7 @@ from .common_ui import h
 
 ROLES = {"admin": "toutes les actions", "lecteur": "consultation seule"}
 ACTIONS = (("promote", "Passer admin"), ("demote", "Passer lecteur"), ("enable", "Réactiver"), ("disable", "Désactiver"),
-           ("reset_totp", "Réinitialiser la 2FA"), ("reset_password", "Nouveau mot de passe…"), ("delete", "Supprimer"))
+           ("require_totp", "Exiger la 2FA"), ("release_totp", "Ne plus exiger la 2FA"), ("reset_totp", "Réinitialiser la 2FA"), ("reset_password", "Nouveau mot de passe…"), ("delete", "Supprimer"))
 
 
 def code_field(label="Code à 6 chiffres", name="code"):
@@ -26,16 +26,20 @@ def allowed_actions(account, roles):
     keep = {"enable" if account.get("disabled") else "disable", "reset_password", "delete"}
     if account.get("mfa"):
         keep.add("reset_totp")
+    if "mfa_required" in account:                           # produit sachant l'exiger compte par compte
+        keep.add("release_totp" if account["mfa_required"] else "require_totp")
     if len(roles) > 1:
         keep.add("demote" if account.get("role") == "admin" else "promote")
     return [(value, label) for value, label in ACTIONS if value in keep and value not in account.get("denied", ())]
 
 
 def users_body(accounts, s, *, current, roles=("admin", "lecteur"), create_url="/admin/users/create", action_url=None, minimum=12, rules="",
-               note="", unlock="", manage=True):
-    """accounts : {"name", "role", "mfa", "last_login", "disabled", "must_change", "denied", "note"}.
+               note="", unlock="", manage=True, account_url="", mfa_choice=False):
+    """accounts : {"name", "role", "mfa", "last_login", "disabled", "must_change", "denied", "note", "mfa_required"}.
 
     unlock : confirmation d'identité à faire une fois avant de modifier (les boutons restent inactifs d'ici là) ;
+    account_url : page « Mon compte », proposée dans la colonne 2FA de la personne connectée ;
+    mfa_choice : propose d'exiger la 2FA dès la création du compte ;
     manage : False si le produit n'a qu'un compte local (tableau seul)."""
     action_url = action_url or (lambda name: "/admin/users/" + name + "/action")
     locked = bool(unlock)
@@ -46,7 +50,9 @@ def users_body(accounts, s, *, current, roles=("admin", "lecteur"), create_url="
         state = (("désactivé", "crit") if account.get("disabled") else ("mot de passe à changer", "warn") if account.get("must_change") else ("actif", "ok"))
         row = ["<strong>" + h(name) + "</strong>" + (' <span class="muted">(vous)</span>' if name == current else "")
                + ("<br><small>" + h(account["note"]) + "</small>" if account.get("note") else ""),
-               h(account.get("role", "admin")), tag("TOTP", "ok") if account.get("mfa") else "—"]
+               h(account.get("role", "admin")), (tag("TOTP", "ok") if account.get("mfa") else tag("exigée, à activer", "warn") if account.get("mfa_required") else "—")
+               + (' <a class="nowrap" href="' + h(account_url) + '">' + ("Gérer" if account.get("mfa") else "Configurer") + "</a>"
+                  if account_url and name == current else "")]
         if seen:
             row.append(h(when(account.get("last_login"))))
         row.append(tag(*state))
@@ -64,7 +70,9 @@ def users_body(accounts, s, *, current, roles=("admin", "lecteur"), create_url="
     if manage:
         role = select("Rôle", "role", [(r, r) for r in roles]) if len(roles) > 1 else hidden("role", roles[0])
         fields = ('<div class="form-grid"><label>Identifiant<input name="username" required maxlength="64" autocomplete="off" autocapitalize="none" '
-                  'spellcheck="false"></label>' + password_field("Mot de passe provisoire", "password", minimum) + role + "</div>")
+                  'spellcheck="false"></label>' + password_field("Mot de passe provisoire", "password", minimum) + role + "</div>"
+                  + ('<label class="cb"><input type="checkbox" name="require_totp" value="on"> Exiger la 2FA dès la première connexion</label>'
+                     if mfa_choice else ""))
         body += card("Créer un compte", screen_form(s, create_url, "", fields, "Créer", primary=True, disabled=locked)
                      + muted("Le mot de passe provisoire est à changer à la première connexion. " + rules)
                      + (muted(" ".join(r + " : " + ROLES.get(r, "") + "." for r in roles)) if len(roles) > 1 else ""))
@@ -92,7 +100,7 @@ def account_body(user, s, *, submit, minimum=12, rules="", names=("password", "c
     if forced:
         out += notice("Vous devez définir un nouveau mot de passe avant de continuer.")
     elif required and not user.get("mfa"):
-        out += notice("Double authentification obligatoire pour les administrateurs : l’activer ci-dessous avant de continuer.")
+        out += notice("Double authentification obligatoire pour ce compte : l’activer ci-dessous avant de continuer.")
 
     def form(op, fields, label, **more):
         spec = submit(op)
@@ -102,7 +110,7 @@ def account_body(user, s, *, submit, minimum=12, rules="", names=("password", "c
     if user.get("mfa"):
         body = "<p>" + tag("Activée", "ok") + "</p>"
         if required:
-            body += muted("Obligatoire pour les administrateurs.")
+            body += muted("Obligatoire pour ce compte.")
         else:
             body += form("totp-disable", "", "Désactiver")
         body += muted("Téléphone perdu ou changé : " + lost) if lost else ""

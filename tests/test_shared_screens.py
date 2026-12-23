@@ -53,7 +53,7 @@ class SshScreen(unittest.TestCase):
     def test_blocks_escaping_and_eligible_accounts(self):
         body = render()
         titles = ("Constats", "Comptes autorisés à se connecter", "1. Clé de connexion d’un administrateur",
-                  "2. Connexion par clé uniquement")
+                  "2. Clé uniquement et bonnes pratiques")
         self.assertEqual(sorted(body.index(t) for t in titles), [body.index(t) for t in titles])
         for raw in ("<vm>", "<root>", "<poste>", 'csrf"token'):
             self.assertNotIn(raw, body)
@@ -85,6 +85,17 @@ class SshScreen(unittest.TestCase):
         mixed = render([("a", {**INVENTORY, "hardening": True}), ("b", INVENTORY)])
         self.assertIn('value="harden-on"', mixed)
         self.assertIn('value="harden-off"', mixed)
+
+    def test_best_practices_on_hardened_node(self):
+        weak = {**INVENTORY, "hardening": True, "fixable": True,
+                "findings": [{"level": "warn", "title": "Algorithmes faibles", "fix": "x", "auto": True}]}
+        body = render([("a", weak)])
+        self.assertIn("Appliquer les bonnes pratiques", body)
+        self.assertIn('<a href="#ssh-fix">Corriger</a>', body)
+        self.assertIn('id="ssh-fix"', body)
+        self.assertEqual(body.count('value="harden-on"'), 1)
+        self.assertNotIn("Appliquer les bonnes pratiques</button>", render([("a", {**INVENTORY, "hardening": True})]))
+        self.assertNotIn('href="#ssh-fix"', render([("a", weak)], readonly=True))
 
     def test_pending_key_and_readonly(self):
         pending = {"user": "julien", "fingerprint": FP, "formats": ["ppk"]}

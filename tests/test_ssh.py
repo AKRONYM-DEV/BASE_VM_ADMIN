@@ -164,6 +164,55 @@ class Keys(unittest.TestCase):
         with self.assertRaises(sa.SshError):
             sa.harden("on", "/etc/passwd")
 
+    def test_best_practices_text(self):
+        conf = sa.sshd_settings(SSHD_T)
+        text = sa.hardening_text(conf, ["rpadmin", "wheel"])
+        self.assertIn("\nMACs hmac-sha2-256-etm@openssh.com\n", text)
+        self.assertIn("\nCiphers chacha20-poly1305@openssh.com,aes256-ctr\n", text)
+        self.assertNotIn("KexAlgorithms", text)                       # rien de faible : politique du système conservée
+        self.assertTrue(text.endswith("AllowGroups rpadmin wheel\n"))
+        self.assertNotIn("AllowGroups", sa.hardening_text(dict(conf, allowusers="julien"), ["wheel"]))
+        self.assertNotIn("AllowGroups", sa.hardening_text(conf, None))
+        self.assertNotIn("MACs", sa.hardening_text({"macs": "hmac-sha1"}, None))        # jamais de liste vide
+
+    def test_findings_are_marked_fixable(self):
+        conf = sa.sshd_settings(SSHD_T)
+        auto = [f["title"] for f in sa.findings_for(conf, [], {}, None) if f.get("auto")]
+        self.assertEqual(len(auto), 3)                                 # ciphers, macs, AllowGroups
+        manual = [f for f in sa.findings_for(conf, [], {}, None, restrict=False) if "AllowGroups" in f["title"]]
+        self.assertNotIn("auto", manual[0])
+
+    def test_access_groups_never_lock_out(self):
+        svc = pwd.struct_passwd(("rpadmin", "x", 990, 990, "", "/var/lib/rpadmin", "/bin/bash"))
+        people = {"admin": self.user, "rpadmin": svc, "ad.user": pwd.struct_passwd(("ad.user", "x", 5000, 5000, "", "/home/ad", "/bin/bash"))}
+        names = {self.user.pw_gid: "admin", 990: "rpadmin", 5000: "ad.user"}
+        group = lambda n: mock.Mock(gr_name=n)
+        def getgrnam(n):
+            if n not in ("wheel", "linux-admins", "domain admins"):
+                raise KeyError(n)
+            return group(n)
+        path = Path(self.tmp.name, "var/lib/rpadmin/.ssh/authorized_keys")
+        path.parent.mkdir(parents=True)
+        path.write_text("")                                            # fichier vide : la clé du pair arrive plus tard
+        sudoers = Path(self.tmp.name, "etc/sudoers.d")
+        sudoers.mkdir(parents=True)
+        (sudoers / "ad").write_text("%linux-admins ALL=(ALL) ALL\n")
+        with mock.patch.object(sa.pwd, "getpwall", lambda: [self.user, svc]), mock.patch.object(sa.pwd, "getpwnam", lambda n: people[n]), \
+                mock.patch.object(sa.grp, "getgrnam", getgrnam), mock.patch.object(sa.grp, "getgrgid", lambda g: group(names[g])):
+            self.assertEqual(sa.access_groups({}, {"admin"}, {"ad.user": {"ok": 1}, "pirate": {"ok": 0, "failed": 9}}),
+                             ["ad.user", "admin", "linux-admins", "rpadmin", "wheel"])
+            self.assertIsNone(sa.access_groups({"authorizedkeyscommand": "/usr/bin/sss_ssh_authorizedkeys"}, {"admin"}, {}))
+            (sudoers / "ad").write_text("%domain\\ admins ALL=(ALL) ALL\n")
+            self.assertIsNone(sa.access_groups({}, {"admin"}, {}))
+
+    def test_refused_configuration_restores_previous(self):
+        target = Path(self.tmp.name, "x.conf")
+        target.write_text("avant")
+        with mock.patch.object(sa, "DEV", False), mock.patch.object(sa, "run", return_value=(255, "Bad option")), \
+                self.assertRaises(sa.SshError):
+            sa._apply(str(target), "apres", "avant")
+        self.assertEqual(target.read_text(), "avant")
+
 
 class Cli(unittest.TestCase):
     def test_inventory_and_errors_in_json(self):

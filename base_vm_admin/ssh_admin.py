@@ -15,7 +15,9 @@ clés autorisées (type, taille, empreinte, clé posée par le produit ou non), 
 Durcissement (« clé uniquement ») : fichier sshd_config.d du produit (root interdit, mots de passe interdits,
 essais limités…). Garde-fou contre le blocage : refusé si aucun compte du groupe wheel n'a de clé, ou — sauf
 « force » — si aucune connexion par clé d'un tel compte n'apparaît dans le journal des 30 derniers jours.
-sshd -t valide avant rechargement ; en cas de refus, le fichier est retiré.
+Le même fichier retire les algorithmes faibles de ceux que la VM accepte et limite SSH aux groupes qui
+l'utilisent déjà (admins et comptes de service). sshd -t valide avant rechargement ; en cas de refus, l'état
+précédent est rétabli.
 """
 import json
 import os
@@ -49,6 +51,10 @@ AllowTcpForwarding no
 PermitTunnel no
 """
 WEAK_ALGOS = re.compile(r"(-cbc$|^3des|arcfour|hmac-md5|hmac-sha1(-|$)|diffie-hellman-group1-|diffie-hellman-group14-sha1|ssh-dss)")
+ALGO_KEYS = (("ciphers", "Ciphers"), ("macs", "MACs"), ("kexalgorithms", "KexAlgorithms"),
+             ("hostkeyalgorithms", "HostKeyAlgorithms"))
+GROUPS_NOTE = "# Groupes autorisés : admins (sudo) et comptes ayant des clés, comptes de service compris.\n"
+GROUP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
 
 
 class SshError(Exception):
@@ -78,7 +84,10 @@ def sshd_settings(text=None):
     for line in text.splitlines():
         key, _, value = line.strip().partition(" ")
         if key and not key.startswith("#"):
-            conf.setdefault(key.lower(), value.strip())
+            key, value = key.lower(), value.strip()
+            if key in ("allowusers", "allowgroups") and key in conf:
+                conf[key] += " " + value                    # sshd -T : une ligne par valeur
+            conf.setdefault(key, value)
     return conf
 
 
@@ -122,6 +131,52 @@ def sudo_users():
         except OSError:
             pass
     return users
+
+
+def sudo_groups():
+    """Groupes ayant sudo sans restriction : wheel et règles « %groupe … ALL » (groupes d'annuaire compris)."""
+    groups = {"wheel"}
+    folder = P("/etc/sudoers.d")
+    files = [P("/etc/sudoers")] + ([os.path.join(folder, f) for f in sorted(os.listdir(folder))] if os.path.isdir(folder) else [])
+    for path in files:
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    m = re.match(r"^%((?:\\.|[^\s\\])+)\s+\S+\s*=\s*(?:\([^)]*\)\s*)?(?:\w+:\s*)*ALL\s*$", line.strip())
+                    if m:
+                        groups.add(re.sub(r"\\(.)", r"\1", m.group(1)))
+        except OSError:
+            pass
+    return groups
+
+
+def access_groups(conf, sudo, events):
+    """Groupes à autoriser en SSH pour ne bloquer personne qui s'en sert, ou None si la liste ne peut pas être établie.
+
+    Retenus : groupes sudo, groupe principal des comptes sudo, des comptes ayant un fichier de clés (dont les
+    comptes de service, ex. liaison entre nœuds) et des comptes connectés par clé depuis 30 jours."""
+    if any(conf.get(k, "none") not in ("none", "") for k in ("authorizedkeyscommand", "trustedusercakeys")):
+        return None                                         # clés ou certificats gérés ailleurs : comptes inconnus ici
+    if conf.get("gssapiauthentication") == "yes" and os.path.exists(P("/etc/krb5.keytab")):
+        return None                                         # connexions Kerberos possibles sans clé
+    names = set(sudo) | {n for n, e in events.items() if e.get("ok")}
+    for p in pwd.getpwall():
+        if any(os.path.exists(os.path.join(P(p.pw_dir), ".ssh", f)) for f in ("authorized_keys", "authorized_keys2")):
+            names.add(p.pw_name)
+    groups = set()
+    for g in sudo_groups():
+        try:
+            groups.add(grp.getgrnam(g).gr_name)
+        except KeyError:
+            pass
+    for name in names - {"root"}:
+        try:
+            groups.add(grp.getgrgid(pwd.getpwnam(name).pw_gid).gr_name)
+        except KeyError:
+            pass
+    if not groups or not all(GROUP_RE.match(g) for g in groups):
+        return None
+    return sorted(groups)
 
 
 def parse_key(line):
@@ -199,12 +254,15 @@ def admin_keys(account):
     return [k for k in account["keys"] if k["fingerprint"] and not k.get("forced")]
 
 
-def finding(level, title, fix=""):
-    return {"level": level, "title": title, "fix": fix}
+def finding(level, title, fix="", auto=False):
+    """auto : corrigé par « Clé uniquement » / « Appliquer les bonnes pratiques »."""
+    return {"level": level, "title": title, "fix": fix, **({"auto": True} if auto else {})}
 
 
-def findings_for(conf, accts, events, hardening_file):
+def findings_for(conf, accts, events, hardening_file, restrict=True):
     f = []
+    action = ("« Appliquer les bonnes pratiques »" if hardening_file and os.path.exists(P(hardening_file))
+              else "« Clé uniquement »")
     if conf.get("_error"):
         return [finding("crit", "Configuration de sshd illisible : " + conf["_error"], "sshd -t")]
     root = conf.get("permitrootlogin", "?")
@@ -221,11 +279,11 @@ def findings_for(conf, accts, events, hardening_file):
         f.append(finding("warn", "Authentification interactive (clavier) autorisée", "« Clé uniquement » la désactive."))
     if conf.get("permitemptypasswords") == "yes":
         f.append(finding("crit", "Mots de passe vides acceptés par sshd", "« Clé uniquement » l'interdit."))
-    for key in ("ciphers", "macs", "kexalgorithms", "hostkeyalgorithms"):
+    for key, _ in ALGO_KEYS:
         weak = [a for a in conf.get(key, "").split(",") if a and WEAK_ALGOS.search(a)]
         if weak:
             f.append(finding("warn", f"Algorithmes faibles acceptés ({key}) : " + ", ".join(weak[:6]),
-                             "Politique crypto système : update-crypto-policies --show (DEFAULT ou FUTURE)."))
+                             action + " les retire.", auto=True))
     try:
         if int(conf.get("maxauthtries", "6")) > 4:
             f.append(finding("info", f"Essais d'authentification par connexion : {conf.get('maxauthtries')}",
@@ -237,7 +295,9 @@ def findings_for(conf, accts, events, hardening_file):
     if conf.get("allowtcpforwarding") not in (None, "no"):
         f.append(finding("info", "Tunnels TCP autorisés (ssh -L / -R)", "« Clé uniquement » les désactive."))
     if not conf.get("allowusers") and not conf.get("allowgroups"):
-        f.append(finding("info", "Aucune restriction AllowUsers / AllowGroups", "Facultatif : limiter aux admins."))
+        f.append(finding("info", "Aucune restriction AllowUsers / AllowGroups",
+                         action + " limite SSH aux admins et aux comptes de service." if restrict else
+                         "Clés gérées par un annuaire ou nom de groupe non pris en charge : à régler à la main.", auto=restrict))
     passwords_on = conf.get("passwordauthentication") == "yes" or conf.get("kbdinteractiveauthentication") == "yes"
     for a in accts:
         if a["login"] and a["password"] == "vide":
@@ -282,12 +342,13 @@ def inventory(hardening_file=None):
     keep = ("permitrootlogin", "passwordauthentication", "kbdinteractiveauthentication", "pubkeyauthentication",
             "permitemptypasswords", "maxauthtries", "logingracetime", "x11forwarding", "allowtcpforwarding",
             "permittunnel", "allowusers", "allowgroups", "port", "listenaddress", "ciphers", "macs", "kexalgorithms")
-    found = findings_for(conf, accts, events, hardening_file)
+    found = findings_for(conf, accts, events, hardening_file, access_groups(conf, sudo, events) is not None)
     order = {"crit": 0, "warn": 1, "info": 2}
     found.sort(key=lambda x: order[x["level"]])
     return {"sshd": {k: conf.get(k) for k in keep if conf.get(k) is not None}, "error": conf.get("_error"),
             "accounts": accts, "findings": found,
             "hardening": bool(hardening_file and os.path.exists(P(hardening_file))),
+            "fixable": any(x.get("auto") for x in found),
             "failed_30d": sum(e.get("failed", 0) for e in events.values()),
             "score": max(0, 100 - 30 * sum(x["level"] == "crit" for x in found) - 10 * sum(x["level"] == "warn" for x in found))}
 
@@ -355,7 +416,35 @@ def key_add(user, pubkey):
     if any((parse_key(l) or {}).get("fingerprint") == k["fingerprint"] for l in lines):
         return {"ok": True, "fingerprint": k["fingerprint"], "already": True}
     _write_keys(p, lines + [line])
+    if os.geteuid() == 0:
+        ensure_access(user)
     return {"ok": True, "fingerprint": k["fingerprint"]}
+
+
+def ensure_access(user):
+    """Compte qui reçoit une clé alors que SSH est limité à des groupes : ajoute son groupe à la liste (root)."""
+    p = pwd.getpwnam(user)
+    try:
+        names = {grp.getgrgid(g).gr_name for g in os.getgrouplist(user, p.pw_gid)}
+        primary = grp.getgrgid(p.pw_gid).gr_name
+    except KeyError:
+        return False
+    folder, changed = P("/etc/ssh/sshd_config.d"), False
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+        path = os.path.join(folder, name)
+        if not name.endswith(".conf"):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            old = f.read()
+        head, sep, rest = old.partition(GROUPS_NOTE)
+        if not sep or not rest.startswith("AllowGroups ") or not GROUP_RE.match(primary):
+            continue
+        line, _, tail = rest.partition("\n")
+        if names & set(line.split()[1:]):
+            continue
+        _apply(path, head + sep + line + " " + primary + "\n" + tail, old)
+        changed = True
+    return changed
 
 
 def key_remove(user, fingerprint):
@@ -375,14 +464,61 @@ def key_remove(user, fingerprint):
     return {"ok": True, "removed": len(lines) - len(kept)}
 
 
+def _write_config(target, text):
+    os.makedirs(os.path.dirname(target), mode=0o755, exist_ok=True)
+    with open(target + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(target + ".tmp", 0o600)
+    os.replace(target + ".tmp", target)
+
+
+def _restore(target, old):
+    if old is not None:
+        _write_config(target, old)
+    elif os.path.exists(target):
+        os.unlink(target)
+
+
+def _apply(target, text, old):
+    """Écrit (ou retire si None), valide avec sshd -t, recharge ; un refus rétablit l'état précédent."""
+    _restore(target, text)
+    if DEV:
+        return
+    code, txt = run(["sshd", "-t"], timeout=30)
+    if code != 0:
+        _restore(target, old)
+        raise SshError("sshd -t refuse la configuration : " + txt.strip()[-300:])
+    if os.path.exists(target):
+        run(["restorecon", target], timeout=20)
+    run(["systemctl", "reload", "sshd"], timeout=30)
+
+
+def hardening_text(conf, groups):
+    """Fichier complet. conf : réglages effectifs de la VM sans ce fichier ; seuls les algorithmes faibles sont ôtés."""
+    text = HARDENING_TEXT
+    for key, option in ALGO_KEYS:
+        values = [a for a in conf.get(key, "").split(",") if a]
+        kept = [a for a in values if not WEAK_ALGOS.search(a)]
+        if kept and kept != values:
+            text += option + " " + ",".join(kept) + "\n"
+    if groups and not conf.get("allowusers") and not conf.get("allowgroups"):
+        text += GROUPS_NOTE + "AllowGroups " + " ".join(groups) + "\n"
+    return text
+
+
 def harden(state, path, force=False):
     if state not in ("on", "off", "status"):
         raise SshError("on, off ou status")
     if not path.startswith("/etc/ssh/sshd_config.d/") or not path.endswith(".conf") or ".." in path:
         raise SshError("fichier de durcissement invalide")
     target = P(path)
+    old = None
+    if os.path.exists(target):
+        with open(target, encoding="utf-8") as f:
+            old = f.read()
     if state == "on":
-        accts = accounts(shadow_states(), sudo_users()) if not DEV else _dev_accounts()
+        sudo = sudo_users()
+        accts = accounts(shadow_states(), sudo) if not DEV else _dev_accounts()
         admins = [a["name"] for a in accts if a["sudo"] and a["name"] != "root" and a["login"] and admin_keys(a)]
         if not admins:
             raise SshError("aucun compte d'administration (sudo) n'a de clé SSH : connexion impossible après le "
@@ -392,22 +528,17 @@ def harden(state, path, force=False):
         if not tested and not force:
             raise SshError("aucune connexion par clé d'un compte d'administration dans le journal des 30 derniers "
                            f"jours ({', '.join(admins)}) : se connecter une fois avec la clé, puis recommencer.")
-        os.makedirs(os.path.dirname(target), mode=0o755, exist_ok=True)
-        with open(target + ".tmp", "w", encoding="utf-8") as f:
-            f.write(HARDENING_TEXT)
-        os.chmod(target + ".tmp", 0o600)
-        os.replace(target + ".tmp", target)
-    elif state == "off" and os.path.exists(target):
-        os.unlink(target)
-    if state != "status" and not DEV:
-        code, txt = run(["sshd", "-t"], timeout=30)
-        if code != 0:
-            if state == "on" and os.path.exists(target):
-                os.unlink(target)
-            raise SshError("sshd -t refuse la configuration : " + txt.strip()[-300:])
-        if os.path.exists(target):
-            run(["restorecon", target], timeout=20)
-        run(["systemctl", "reload", "sshd"], timeout=30)
+        # Réglages de la VM seuls (politique crypto comprise) : lus sans notre fichier, sshd n'est pas rechargé ici.
+        try:
+            _restore(target, None)
+            conf = sshd_settings() if not DEV else sshd_settings(_dev_sshd())
+        finally:
+            _restore(target, old)
+        if conf.get("_error"):
+            raise SshError("configuration de sshd illisible : " + conf["_error"])
+        _apply(target, hardening_text(conf, access_groups(conf, sudo, events)), old)
+    elif state == "off":
+        _apply(target, None, old)
     return {"ok": True, "hardening": os.path.exists(target)}
 
 
