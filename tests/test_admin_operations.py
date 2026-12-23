@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from base_vm_admin import admin_operations as ops, notifications, screen_guard, tls_admin
+from base_vm_admin import admin_operations as ops, admin_pages as pages, notifications, screen_guard, tls_admin
 
 S = {"csrf": "jeton<csrf>"}
 BAD = "<script>x</script>"
@@ -125,6 +125,15 @@ class Updates(unittest.TestCase):
                                 action=lambda op, node, tag: {"url": "/u"} if op.startswith("os-") else None)
         self.assertNotIn("<form", html)
         self.assertIn("Lancer une recherche", html)
+
+
+class Identity(unittest.TestCase):
+    def test_button_waits_for_the_sso_confirmation(self):
+        wait = pages.sso_confirmation("/admin/confirm-sso?next=/admin/acm")
+        self.assertIn("<button class=\"btn primary\" disabled>Enregistrer", pages.acm_body({}, S, confirmation=wait))
+        self.assertNotIn(" disabled", pages.acm_body({}, S))
+        self.assertIn(" disabled>Ok", pages.screen_form(S, "/x", "", "", "Ok", confirmation=wait))
+        self.assertNotIn(" disabled", pages.screen_form(S, "/x", "", "", "Ok", confirmation=pages.reauth_field()))
 
 
 class Guard(unittest.TestCase):

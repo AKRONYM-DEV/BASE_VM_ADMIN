@@ -24,10 +24,17 @@ def table(headers,rows):
 def a(url,label,cls=""):
     cls="btn" if cls=="button" else cls
     return '<a class="'+h(cls)+'" href="'+h(url)+'">'+h(label)+'</a>'
+IDENTITY_REQUIRED='data-identity="required"'
+
+def sso_confirmation(url):
+    """Session SSO à confirmer : le bouton des formulaires qui portent ce fragment reste inactif d'ici là."""
+    return ('<div class="flash warn" '+IDENTITY_REQUIRED+'>Confirmez d’abord votre identité, puis remplissez le formulaire (valable cinq minutes). '
+            +a(url,"Confirmer mon identité","button")+'</div>')
+
 def action_form(session,url,content,button,cls=""):
     layout="inline" if cls=="inline" else "row"
     btn="btn small" if cls=="inline" else "btn primary"
-    return '<form method="post" action="'+h(url)+'" class="'+layout+' admin-shared-form"><input type="hidden" name="csrf" value="'+h(session["csrf"])+'">'+content+'<button class="'+btn+'">'+h(button)+'</button></form>'
+    return '<form method="post" action="'+h(url)+'" class="'+layout+' admin-shared-form"><input type="hidden" name="csrf" value="'+h(session["csrf"])+'">'+content+'<button class="'+btn+'"'+(" disabled" if IDENTITY_REQUIRED in content else "")+'>'+h(button)+'</button></form>'
 def hidden(name,val):
     return '<input type="hidden" name="'+h(name)+'" value="'+h(val)+'">'
 def paragraphs(value): return '<p>'+h(value)+'</p>'
@@ -67,21 +74,21 @@ def upload_form(s,kind,url,accept,size,return_url):
             '<label>Fichier<input type="file" accept="'+h(accept)+'" required></label><button class="btn primary">Envoyer</button>'
             '<p class="upload-status" role="status"></p></form>')
 
-def acm_body(st,s,*,job='',url='/admin/acm'):
+def acm_body(st,s,*,job='',url='/admin/acm',confirmation=None):
     cfg=st.get("config",{})
     body=card("Abonnement HTTPS à ACM",paragraphs("Créer une fiche de déploiement Web TLS dans ACM pour le certificat de cette VM. Vérification du nom DNS et de l’empreinte avant installation ; renouvellement automatique toutes les 5 minutes.")+
         action_form(s,url,hidden("action","save")+check("Activer la récupération automatique","enabled",cfg.get("enabled"))+
             input_("URL de récupération ACM","url",cfg.get("url",""),maxlen=1024)+input_("Nom DNS de la fiche (wildcard accepté)","host",cfg.get("host",""),maxlen=253)+
             input_("Jeton ACM (laisser vide pour le conserver sur la même URL)","token",kind="password",required=not st.get("token_set"),maxlen=43)+
             '<label class="pem">CA HTTPS d’ACM (PEM public, facultatif)<textarea name="acm_ca" rows="5" maxlength="65536">'+h(cfg.get("acm_ca",""))+'</textarea></label>'+
-            reauth_field(),"Enregistrer"))
+            (reauth_field() if confirmation is None else confirmation),"Enregistrer"))
     body+=card("Synchronisation",message(st.get("last"))+action_form(s,url,hidden("action","sync")+confirm("Vérifier et appliquer le certificat ACM"),"Synchroniser maintenant")+job)
     return body
 
-def backups_body(st,s,*,maximum,scope,job='',url='/admin/backups'):
+def backups_body(st,s,*,maximum,scope,job='',url='/admin/backups',confirmation=None):
     body=card("Clé de sauvegarde",paragraphs("Chiffrement X25519 / AES-256-GCM. La clé privée AKBK1 n’est affichée qu’une fois et doit être conservée hors de cette VM. Sans elle, aucune restauration n’est possible.")+
         paragraphs("Clé publique : "+str(st.get("key_id") or "Non configurée"))+
-        action_form(s,url,hidden("action","key")+reauth_field()+confirm("Je comprends que la rotation ne permet pas de lire les anciennes archives avec la nouvelle clé"),"Générer une clé" if not st.get("key_id") else "Renouveler la clé"))
+        action_form(s,url,hidden("action","key")+(reauth_field() if confirmation is None else confirmation)+confirm("Je comprends que la rotation ne permet pas de lire les anciennes archives avec la nouvelle clé"),"Générer une clé" if not st.get("key_id") else "Renouveler la clé"))
     body+=card("Sauvegardes",paragraphs(scope)+
         action_form(s,url,hidden("action","create")+confirm("Créer une sauvegarde maintenant"),"Sauvegarder")+
         table(["Archive","Date","Taille","Clé","Version","Actions"],[[h(r["name"]),h(stamp(r["at"])),h(f'{r["size"]/1024**2:.2f} Mio'),h(r["key_id"]),h(r["version"]),
@@ -89,9 +96,9 @@ def backups_body(st,s,*,maximum,scope,job='',url='/admin/backups'):
     body+=card("Importer une archive",paragraphs("L’archive importée sera listée après réception. Elle n’est déchiffrée et vérifiée qu’au moment de la restauration. Taille maximale : "+f"{maximum/1024**3:.1f} Gio.")+upload_form(s,"backup",url+"/upload",".akbk",maximum,url))
     return body
 
-def restore_body(name,s,*,scope,url='/admin/backups'):
+def restore_body(name,s,*,scope,url='/admin/backups',confirmation=None):
     body=card("Restaurer "+name,paragraphs(scope)+
-        action_form(s,url+"/restore/"+name,input_("Clé privée AKBK1","key",kind="password",maxlen=64)+reauth_field()+confirm("Restaurer intégralement les données de l’archive"),"Restaurer"))
+        action_form(s,url+"/restore/"+name,input_("Clé privée AKBK1","key",kind="password",maxlen=64)+(reauth_field() if confirmation is None else confirmation)+confirm("Restaurer intégralement les données de l’archive"),"Restaurer"))
     return body
 
 def screen(body):
@@ -115,7 +122,7 @@ def screen_form(s, url, extra, fields, label, *, primary=False, danger=False, as
             if ask else "")
     return ('<form method="post" action="' + h(url) + '" class="admin-form"'
             + (' enctype="multipart/form-data"' if multipart else "") + ">" + hidden("csrf", s["csrf"]) + extra + fields
-            + sure + confirmation + '<button class="' + cls + '"' + (" disabled" if disabled else "") + ">" + h(label)
+            + sure + confirmation + '<button class="' + cls + '"' + (" disabled" if disabled or IDENTITY_REQUIRED in fields + confirmation else "") + ">" + h(label)
             + "</button></form>")
 
 
