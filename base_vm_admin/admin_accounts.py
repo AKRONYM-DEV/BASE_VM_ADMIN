@@ -34,15 +34,13 @@ def allowed_actions(account, roles):
 
 
 def users_body(accounts, s, *, current, roles=("admin", "lecteur"), create_url="/admin/users/create", action_url=None, minimum=12, rules="",
-               note="", unlock="", manage=True, account_url="", mfa_choice=False):
+               note="", manage=True, account_url="", mfa_choice=False):
     """accounts : {"name", "role", "mfa", "last_login", "disabled", "must_change", "denied", "note", "mfa_required"}.
 
-    unlock : confirmation d'identité à faire une fois avant de modifier (les boutons restent inactifs d'ici là) ;
     account_url : page « Mon compte », proposée dans la colonne 2FA de la personne connectée ;
     mfa_choice : propose d'exiger la 2FA dès la création du compte ;
     manage : False si le produit n'a qu'un compte local (tableau seul)."""
     action_url = action_url or (lambda name: "/admin/users/" + name + "/action")
-    locked = bool(unlock)
     seen = any(a.get("last_login") for a in accounts)
     rows = []
     for account in accounts:
@@ -62,27 +60,20 @@ def users_body(accounts, s, *, current, roles=("admin", "lecteur"), create_url="
                        + '<select name="action" aria-label="Action sur ' + h(name) + '" required><option value="">Action…</option>'
                        + "".join('<option value="' + v + '">' + h(label) + "</option>" for v, label in options) + "</select>"
                        '<input type="password" name="password" placeholder="si nouveau mot de passe" aria-label="Nouveau mot de passe" '
-                       'autocomplete="new-password" maxlength="256"><button class="btn small" data-ask="Confirmer l’action sur ' + h(name) + ' ?"'
-                       + (" disabled" if locked else "") + ">OK</button></form>" if options else "—")
+                       'autocomplete="new-password" maxlength="256"><button class="btn small" data-ask="Confirmer l’action sur ' + h(name) + ' ?">OK</button></form>' if options else "—")
         rows.append(row)
     headers = ["Identifiant", "Rôle", "2FA"] + (["Dernière connexion"] if seen else []) + ["État"] + (["Actions"] if manage else [])
-    body = unlock + card("Comptes", table(headers, rows) + (muted(note) if note else ""))
+    body = card("Comptes", table(headers, rows) + (muted(note) if note else ""))
     if manage:
         role = select("Rôle", "role", [(r, r) for r in roles]) if len(roles) > 1 else hidden("role", roles[0])
         fields = ('<div class="form-grid"><label>Identifiant<input name="username" required maxlength="64" autocomplete="off" autocapitalize="none" '
                   'spellcheck="false"></label>' + password_field("Mot de passe provisoire", "password", minimum) + role + "</div>"
                   + ('<label class="cb"><input type="checkbox" name="require_totp" value="on"> Exiger la 2FA dès la première connexion</label>'
                      if mfa_choice else ""))
-        body += card("Créer un compte", screen_form(s, create_url, "", fields, "Créer", primary=True, disabled=locked)
+        body += card("Créer un compte", screen_form(s, create_url, "", fields, "Créer", primary=True)
                      + muted("Le mot de passe provisoire est à changer à la première connexion. " + rules)
                      + (muted(" ".join(r + " : " + ROLES.get(r, "") + "." for r in roles)) if len(roles) > 1 else ""))
     return screen(body)
-
-
-def unlock_body(s, fields, url="/admin/confirm"):
-    """Confirmation unique, valable quelques minutes, avant de modifier des comptes."""
-    return card("Confirmer mon identité", muted("À faire une fois avant de modifier les comptes. Valable cinq minutes.")
-                + screen_form(s, url, "", fields, "Confirmer", primary=True))
 
 
 def account_body(user, s, *, submit, minimum=12, rules="", names=("password", "confirmation"), setup=None, forced=False, required=False,

@@ -33,10 +33,8 @@ class Users(unittest.TestCase):
         self.assertNotIn("require_totp", old)
         self.assertNotIn("release_totp", old)
 
-    def test_locked_single_role_and_single_account(self):
-        html = accounts.users_body([{"name": "a"}], S, current="", roles=("admin",), unlock=accounts.unlock_body(S, "<b>mdp</b>"))
-        self.assertIn(" disabled>OK", html)
-        self.assertIn(" disabled>Créer", html)
+    def test_single_role_and_single_account(self):
+        html = accounts.users_body([{"name": "a"}], S, current="", roles=("admin",))
         self.assertNotIn("promote", html)
         self.assertNotIn("<select name=\"role\"", html)
         self.assertNotIn("<form", accounts.users_body([{"name": "admin"}], S, current="admin", manage=False))
