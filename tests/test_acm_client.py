@@ -51,6 +51,9 @@ class Client(unittest.TestCase):
         self.assertIs(acm.choose([wild, exact], "", "soc.example.fr"), exact)
         self.assertIs(acm.choose([wild, exact], "wild", "soc.example.fr"), wild)
         self.assertIs(acm.choose([wild, exact], "*.example.fr", "soc.example.fr"), wild)
+        only = source(1, "WILDCARD-EXEMPLE-FR", "*.example.fr", "example.fr")
+        for wanted in ("", "soc.example.fr", "wildcard-exemple-fr", "example.fr"):
+            self.assertIs(acm.choose([only], wanted, "soc.example.fr"), only)
         for sources, wanted, text in (([], "", "Aucune source cochée"), ([wild], "absent", "Sources délivrées : wild"),
                                       ([source(1, "x", "*.autre.fr")], "", "ne couvre soc.example.fr"), ([wild, dict(wild, label="w2")], "", "Plusieurs sources"),
                                       ([source(1, "x", "*.example.fr", status="unavailable")], "", "indisponible : expiré")):
