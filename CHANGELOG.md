@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.7.14
+
+- **Comptes locaux et Mon compte : écrans uniques d'après ARP** (`admin_accounts.py`), avec code QR pour la 2FA.
+  Remplacent `password_body`, `local_accounts_body` et `mfa_body`.
+
 ## 0.7.13
 
 - `acm_client` : avec une fiche ARP, un nom DNS couvert par un wildcard désigne aussi la source.
