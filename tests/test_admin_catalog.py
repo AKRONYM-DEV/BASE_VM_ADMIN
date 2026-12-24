@@ -14,11 +14,12 @@ class Catalog(unittest.TestCase):
         acm=catalog.route_map("ACM")
         soc=catalog.route_map("AKROSOC")
         self.assertEqual(len(arp),19)
-        self.assertEqual(len(acm),20)
+        self.assertEqual(len(acm),21)
         self.assertEqual(len(soc),17)
         self.assertIn("edl",arp);self.assertIn("akrosoc",arp)
+        self.assertIn("akrosoc",acm);self.assertNotIn("akrosoc",soc)
         for profile in (acm,soc):
-            self.assertNotIn("edl",profile);self.assertNotIn("akrosoc",profile)
+            self.assertNotIn("edl",profile)
         for key in ("pki_admins","acme_authorities","vault","audit"):
             self.assertIn(key,acm)
             self.assertNotIn(key,arp);self.assertNotIn(key,soc)
