@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.7.19
+
+- `m365_mail.py` : envoi de courriels par Microsoft 365 (Graph, application Entra), avec version texte et images intégrées. Remplace un mot de passe SMTP,
+  que Microsoft désactive. Aucun écran : le produit fournit la configuration et le contenu.
+
 ## 0.7.18
 
 - **Menu Administration : mêmes couleurs, mêmes règles et mêmes textes dans ACM, ARP et AkroSOC.** Vert : en ordre. Jaune : à regarder. Rouge : problème. Gris : information ou fonction non utilisée.
