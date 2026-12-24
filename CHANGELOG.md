@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.7.20
+
+- `vm_inventory.py` : inventaire d'une VM (paquets Rocky, bibliothèques Python, noyau, redémarrage en attente) et envoi à AkroSOC, qui cherche les CVE.
+  Commun à ACM, ARP et AkroSOC. Ni adresse, ni compte, ni configuration dans l'inventaire.
+- Écran « AkroSOC » du menu Administration également pour ACM : liaison par identifiant et jeton.
+
 ## 0.7.19
 
 - `m365_mail.py` : envoi de courriels par Microsoft 365 (Graph, application Entra), avec version texte et images intégrées. Remplace un mot de passe SMTP,

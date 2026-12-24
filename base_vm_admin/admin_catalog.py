@@ -75,7 +75,7 @@ FEATURES = (
     _feature("support", "Support et diagnostic", "Archive de diagnostic, debug et capture PCAP.", "support"),
     _feature("updates", "Version et mises à jour", "Versions du produit et paquets Rocky Linux.", "release_policy / os_updates"),
     _feature("users", "Comptes locaux", "Comptes d'administration et authentification.", "identity adapter"),
-    _feature("akrosoc", "AkroSOC", "Connecteur HTTPS, apprentissage et observations par vhost.", "ARP observation adapter", ("ARP",)),
+    _feature("akrosoc", "AkroSOC", "Liaison HTTPS avec AkroSOC : inventaire pour la recherche de CVE et, sur ARP, observations par vhost.", "vm_inventory / ARP observation adapter", ("ARP","ACM")),
     _feature("edl", "Liste de blocage (EDL)", "Adresses publiques qui accumulent les refus, bloquées par le Palo Alto.", "ARP EDL adapter", ("ARP",)),
     _feature("pki_admins", "Administrateurs PKI", "Comptes OpenBao de la PKI interne, distincts des comptes ACM.", "ACM PKI adapter", ("ACM",)),
     _feature("acme_authorities", "Autorités ACME", "Session revendeur Sectigo et comptes ACME avec identifiants EAB.", "ACM ACME adapter", ("ACM",)),
@@ -106,7 +106,7 @@ _ROUTES = {
         "ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns","verify":"/admin/verify",
         "support":"/admin/support","updates":"/admin/updates","users":"/admin/password",
         "pki_admins":"/pki/administrateurs","acme_authorities":"/admin/acme",
-        "vault":"/admin/coffre","audit":"/admin/audit","sync":"/admin/synchronisation","ha":"/admin/reseau#cluster",
+        "akrosoc":"/admin/akrosoc","vault":"/admin/coffre","audit":"/admin/audit","sync":"/admin/synchronisation","ha":"/admin/reseau#cluster",
     },
     "AKROSOC": {
         "https":"/admin/https","network":"/admin/reseau","access":"/admin/access-https",

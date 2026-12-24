@@ -226,6 +226,28 @@ def https_body(current, s, *, product, url="/admin/https", submit=None, choices=
 
 
 # ------------------------------------------------------------------ version et mises à jour
+def link_body(current, s, *, url="/admin/akrosoc", last=(), example="acm-01"):
+    """Liaison d'une VM avec AkroSOC. current : {url, link, has_token, has_ca} ; last : (nœud, date, réussi, message)."""
+    linked = bool(current.get("url"))
+    state = "<p>" + (tag("Liaison configurée", "ok") if linked else tag("Non configurée")) + "</p>"
+    state += muted("Cette VM envoie à AkroSOC la liste de ses paquets, de ses bibliothèques, son noyau et sa version. AkroSOC cherche seul les CVE. "
+                   "Ni adresse, ni compte, ni configuration, ni certificat ne sont envoyés.")
+    if last:
+        state += table(["Nœud", "Dernier envoi", "Résultat"], [[h(node), h(when(at)), tag("Reçu", "ok") if good else tag("Échec", "crit") + " " + h(message)] for node, at, good, message in last])
+    if linked:
+        state += screen_form(s, url, hidden("operation", "send"), "", "Envoyer maintenant")
+    ca = ('<label class="wide">Certificat ou CA d’AkroSOC (PEM) <small>' + ("enregistré, laisser vide pour le conserver" if current.get("has_ca") else "seulement si son certificat n’est pas public")
+          + '</small><textarea name="ca" rows="4" maxlength="32768" spellcheck="false" autocomplete="off"></textarea></label>')
+    fields = (field("Adresse d’AkroSOC", "url", current.get("url", ""), placeholder="https://akrosoc.domaine.fr:8443", maxlength=255, required="required")
+              + field("Identifiant", "link", current.get("link", ""), placeholder=example, maxlength=80, required="required")
+              + secret("Jeton", "token", {"token": current.get("has_token")}, 512) + ca + (tick("Oublier le certificat enregistré", "clear_ca") if current.get("has_ca") else ""))
+    body = card("État", state) + card("Connexion", muted("Dans AkroSOC : Nos VM › Relier une VM. Copier ici l’identifiant et le jeton affichés.")
+                                      + screen_form(s, url, hidden("operation", "save"), fields, "Enregistrer et envoyer", primary=True))
+    if linked:
+        body += card("Couper la liaison", muted("Le jeton est effacé de cette VM. Le révoquer aussi dans AkroSOC.") + screen_form(s, url, hidden("operation", "delete"), "", "Couper la liaison", danger=True))
+    return screen(body)
+
+
 def _duration(seconds):
     try:
         days, rest = divmod(int(seconds), 86400)
