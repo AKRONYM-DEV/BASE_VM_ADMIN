@@ -38,7 +38,7 @@ def _feature(key, label, description, engine, products=None, cluster_only=False,
 # Domaines du menu Administration : une fonction appartient à un seul domaine.
 # Domaines et fonctions sont affichés par ordre alphabétique, partout pareil.
 GROUPS = MappingProxyType({
-    "certificats": ("Certificats", ("https", "acm", "acme_authorities", "pki_admins")),
+    "certificats": ("Certificats", ("https", "acm", "pki_admins")),
     "comptes": ("Comptes et connexion", ("users", "sso", "sso_logs")),
     "ha": ("Haute disponibilité", ("ha", "sync")),
     "maintenance": ("Maintenance", ("backups", "verify", "support", "updates")),
@@ -78,7 +78,6 @@ FEATURES = (
     _feature("akrosoc", "AkroSOC", "Liaison HTTPS avec AkroSOC : inventaire pour la recherche de CVE et, sur ARP, observations par vhost.", "vm_inventory / ARP observation adapter", ("ARP","ACM")),
     _feature("edl", "Liste de blocage (EDL)", "Adresses publiques qui accumulent les refus, bloquées par le Palo Alto.", "ARP EDL adapter", ("ARP",)),
     _feature("pki_admins", "Administrateurs PKI", "Comptes OpenBao de la PKI interne, distincts des comptes ACM.", "ACM PKI adapter", ("ACM",)),
-    _feature("acme_authorities", "Autorités ACME", "Session revendeur Sectigo et comptes ACME avec identifiants EAB.", "ACM ACME adapter", ("ACM",)),
     _feature("vault", "Coffre OpenBao", "État, déverrouillage et vTPM.", "ACM vault adapter", ("ACM",)),
     _feature("audit", "Journal d’audit", "Connexions et actions des administrateurs.", "ACM audit adapter", ("ACM",)),
     _feature("sync", "Synchronisation du cluster", "Comparaison de la réplication et des fichiers appliqués.", "ACM replication adapter", ("ACM",), True),
@@ -105,7 +104,7 @@ _ROUTES = {
         "backups":"/admin/backups","history":"/admin/versions","security":"/admin/security",
         "ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns","verify":"/admin/verify",
         "support":"/admin/support","updates":"/admin/updates","users":"/admin/password",
-        "pki_admins":"/pki/administrateurs","acme_authorities":"/admin/acme",
+        "pki_admins":"/pki/administrateurs",
         "akrosoc":"/admin/akrosoc","vault":"/admin/coffre","audit":"/admin/audit","sync":"/admin/synchronisation","ha":"/admin/reseau#cluster",
     },
     "AKROSOC": {

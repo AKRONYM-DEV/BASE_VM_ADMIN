@@ -20,7 +20,7 @@ class Catalog(unittest.TestCase):
         self.assertIn("akrosoc",acm);self.assertNotIn("akrosoc",soc)
         for profile in (acm,soc):
             self.assertNotIn("edl",profile)
-        for key in ("pki_admins","acme_authorities","vault","audit"):
+        for key in ("pki_admins","vault","audit"):
             self.assertIn(key,acm)
             self.assertNotIn(key,arp);self.assertNotIn(key,soc)
         self.assertNotIn("acm",acm)
