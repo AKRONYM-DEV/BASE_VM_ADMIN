@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.7.21
+
+- Menu Administration d'ACM : « Autorités ACME » retiré, ACM lui consacre un onglet.
+
 ## 0.7.20
 
 - `vm_inventory.py` : inventaire d'une VM (paquets Rocky, bibliothèques Python, noyau, redémarrage en attente) et envoi à AkroSOC, qui cherche les CVE.
