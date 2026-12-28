@@ -13,55 +13,10 @@ permissions:
   contents: read
 
 jobs:
-  ubuntu:
-    # Seuls les push et lancements manuels sur main/beta sont admis par le runner local.
-    # Les PR, y compris les forks, et les autres branches utilisent GitHub.
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && fromJSON('["self-hosted","linux","x64","akro-rocky10","akro-podman"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 25
-    steps:
-      - name: Récupérer le commit Git SHA-256
-        env:
-          TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "Runner $RUNNER_NAME"
-          git init -q --object-format=sha256 .
-          export AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
-          unset TOKEN
-          git --config-env=http.extraheader=AUTH fetch -q --depth=1 \
-            "https://github.com/$GITHUB_REPOSITORY" "+$GITHUB_REF:refs/remotes/origin/ci"
-          unset AUTH
-          git checkout -q --detach refs/remotes/origin/ci
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git log -1 --format='Commit testé %H'
-      - name: Vérifications SSH et PuTTY sur Ubuntu 24.04
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Le code et les dépendances restent dans le conteneur jetable.
-          if [[ "${{ runner.environment }}" == self-hosted ]]; then
-            launch=(akro-run)
-          else
-            launch=(docker run --rm)
-          fi
-          "${launch[@]}" --volume "$GITHUB_WORKSPACE:/checkout:ro,z" \
-            docker.io/library/ubuntu:24.04 bash -euo pipefail -c "$(cat <<'CI'
-          mkdir -p /src
-          cp -R /checkout/. /src/
-          cd /src
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends git python3 openssl ca-certificates openssh-client putty-tools python3-cryptography >/dev/null
-          useradd -m ci
-          chown -R ci: /src
-          runuser -u ci -- env HOME=/home/ci python3 -m unittest discover -s tests -v
-          CI
-          )"
-
   rocky:
     # Seuls les push et lancements manuels sur main/beta sont admis par le runner local.
-    # Les PR, y compris les forks, et les autres branches utilisent GitHub.
+    # Pour les autres refs et les PR publiques, GitHub héberge uniquement Docker.
+    # Toute la suite, y compris PuTTYgen, tourne dans le conteneur Rocky 10.
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && fromJSON('["self-hosted","linux","x64","akro-rocky10","akro-podman"]') || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
@@ -81,7 +36,7 @@ jobs:
           git checkout -q --detach refs/remotes/origin/ci
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git log -1 --format='Commit testé %H'
-      - name: Tests sur Rocky Linux 10
+      - name: Tests SSH, PuTTY et administration sur Rocky Linux 10
         shell: bash
         run: |
           set -euo pipefail
@@ -93,12 +48,24 @@ jobs:
           fi
           "${launch[@]}" --volume "$GITHUB_WORKSPACE:/checkout:ro,z" \
             docker.io/rockylinux/rockylinux:10 bash -euo pipefail -c "$(cat <<'CI'
+          . /etc/os-release
+          test "$ID" = rocky
+          test "${VERSION_ID%%.*}" = 10
+          cat /etc/rocky-release
           mkdir -p /src
           cp -R /checkout/. /src/
           cd /src
-          dnf -y -q install git python3 python3-cryptography openssh openssh-server openssh-clients shadow-utils openssl util-linux >/dev/null
+          dnf -y -q install git python3 python3-cryptography openssh openssh-server openssh-clients shadow-utils openssl util-linux cmake gcc make tar gzip >/dev/null
+          # Compiler uniquement l'outil CLI pour vérifier les fichiers PPK avec PuTTYgen.
+          curl -fsSL --retry 3 https://the.earth.li/~sgtatham/putty/0.85/putty-0.85.tar.gz -o /tmp/putty.tar.gz
+          echo '13fd4db2936d03b73812a7bcc2a658e4dd29cc776a56c3670a7fc6f1a0ee8af8  /tmp/putty.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/putty.tar.gz --no-same-owner -C /tmp
+          cmake -S /tmp/putty-0.85 -B /tmp/build -DCMAKE_BUILD_TYPE=Release >/dev/null
+          cmake --build /tmp/build --parallel 2 --target puttygen >/dev/null
+          install -m 0755 /tmp/build/puttygen /usr/local/bin/puttygen
           useradd -m ci
           chown -R ci: /src
+          runuser -u ci -- env HOME=/home/ci puttygen --version
           runuser -u ci -- env HOME=/home/ci python3 -m unittest discover -s tests -v
           CI
           )"
