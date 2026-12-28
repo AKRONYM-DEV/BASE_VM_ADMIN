@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-  pull_request:
+    branches: ['**']
   workflow_dispatch:
 
 concurrency:
@@ -14,10 +14,10 @@ permissions:
 
 jobs:
   rocky:
-    # Seuls les push et lancements manuels sur main/beta sont admis par le runner local.
-    # Pour les autres refs et les PR publiques, GitHub héberge uniquement Docker.
-    # Toute la suite, y compris PuTTYgen, tourne dans le conteneur Rocky 10.
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && fromJSON('["self-hosted","linux","x64","akro-rocky10","akro-podman"]') || 'ubuntu-24.04' }}
+    # Tout tourne sur le runner Rocky Linux interne, dans un conteneur Rocky 10 jetable.
+    # Dépôt public : pas de déclencheur pull_request, un fork ne doit jamais atteindre ce runner.
+    # Les PR internes sont couvertes par le push de leur branche.
+    runs-on: [self-hosted, linux, x64, akro-rocky10, akro-podman]
     timeout-minutes: 25
     steps:
       - name: Récupérer le commit Git SHA-256
@@ -41,12 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           # Le code et les dépendances restent dans le conteneur jetable.
-          if [[ "${{ runner.environment }}" == self-hosted ]]; then
-            launch=(akro-run)
-          else
-            launch=(docker run --rm)
-          fi
-          "${launch[@]}" --volume "$GITHUB_WORKSPACE:/checkout:ro,z" \
+          akro-run --volume "$GITHUB_WORKSPACE:/checkout:ro,z" \
             docker.io/rockylinux/rockylinux:10 bash -euo pipefail -c "$(cat <<'CI'
           . /etc/os-release
           test "$ID" = rocky

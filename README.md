@@ -16,7 +16,7 @@ l'autre est écrit, testé et corrigé une seule fois ici, puis embarqué par ch
 | `base_vm_admin/support.py` | Support et diagnostic : archive avec rapport de constats, mode debug temporaire, capture PCAP bornée ; profil propre au produit | root (outil privilégié ou unité transitoire) |
 | `base_vm_admin/system.py` | Commandes, unités systemd transitoires, journaux, empreintes | utilisé par les modules ci-dessus |
 
-Python 3.9+, bibliothèque standard uniquement ; `ssh-keygen` (openssh), `dnf`, `rpm`, `systemd-run` selon les modules ; `cryptography` pour `oidc` uniquement. Testé sous Ubuntu et Rocky Linux 10.
+Python 3.9+, bibliothèque standard uniquement ; `ssh-keygen` (openssh), `dnf`, `rpm`, `systemd-run` selon les modules ; `cryptography` pour `oidc` uniquement. Testé sous Rocky Linux 10.
 
 ## Intégration dans un produit
 
