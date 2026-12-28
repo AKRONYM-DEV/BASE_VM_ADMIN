@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: ['**']
+    branches: [main, beta]
   workflow_dispatch:
 
 concurrency:
@@ -15,8 +15,8 @@ permissions:
 jobs:
   rocky:
     # Tout tourne sur le runner Rocky Linux interne, dans un conteneur Rocky 10 jetable.
-    # Dépôt public : pas de déclencheur pull_request, un fork ne doit jamais atteindre ce runner.
-    # Les PR internes sont couvertes par le push de leur branche.
+    # Dépôt public : le runner n'admet que les push et lancements manuels sur main et beta.
+    # Pas de déclencheur pull_request, un fork ne doit jamais atteindre ce runner.
     runs-on: [self-hosted, linux, x64, akro-rocky10, akro-podman]
     timeout-minutes: 25
     steps:
