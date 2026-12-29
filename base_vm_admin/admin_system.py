@@ -297,7 +297,8 @@ def cleanup_body(nodes, s, *, submit, confirmation="", cluster_note="", url="/ad
             if last.get("error"):
                 body += notice("Dernier nettoyage en échec (" + done + ") : " + last["error"], "crit")
             else:
-                body += notice(done + " (" + size(last.get("size") or 0) + " libérés). Services du produit contrôlés.", "ok")
+                body += notice(done + " (" + size(last.get("size") or 0) + " libérés). "
+                               + ("Pare-feu fermé pour : " + ", ".join(last["closed"]) + ". " if last.get("closed") else "") + "Services du produit contrôlés.", "ok")
             if count:
                 body += details("Paquets retirés", pre("dnf install " + " ".join(last["removed"])) + muted("Cette commande les remettrait."))
         if state.get("running"):
@@ -307,20 +308,24 @@ def cleanup_body(nodes, s, *, submit, confirmation="", cluster_note="", url="/ad
         if not plan:
             out += card(name, body + notice(state.get("error") or "Simulation indisponible.", "crit"))
             continue
-        if not plan["components"]:
+        closing = plan.get("openings") or []
+        if not plan["components"] and not closing:
             out += card(name, body + tag("Aucun composant inutile", "ok"))
             continue
         body += table(("Composant", "Pourquoi", "Paquets", "Décision"), [
             (h(row["label"]), h(row["reason"]), details(str(len(row["packages"])), h(", ".join(row["packages"]))),
-             tag("Conservé", "warn") + " " + h(row["blocked"]) if row["blocked"] else tag("À retirer", "info")) for row in plan["components"]])
-        if plan["remove"]:
-            body += "<p><strong>" + str(len(plan["remove"])) + " paquets</strong> partiraient, soit " + h(size(plan["size"])) + ".</p>"
+             tag("Conservé", "warn") + " " + h(row["blocked"]) if row["blocked"] else tag("À retirer", "info")) for row in plan["components"]] + [
+            ("Pare-feu", "Ouverture sans service derrière", h(o["label"]), tag("À fermer", "info")) for o in closing])
+        if plan["remove"] or closing:
+            many = len(plan["remove"])
+            if many:
+                body += "<p><strong>" + str(many) + (" paquets</strong> partiraient" if many > 1 else " paquet</strong> partirait") + ", soit " + h(size(plan["size"])) + ".</p>"
             if plan["extra"]:
                 body += details("Dont " + str(len(plan["extra"])) + " dépendances devenues inutiles", h(", ".join(plan["extra"])))
             target = submit(name)
             if target:
-                body += screen_form(s, target[0], target[1] + hidden("digest", plan["digest"]), "", "Retirer ces composants", danger=True,
-                                    ask="J’ai un instantané de la VM et je confirme le retrait.", confirmation=confirmation)
+                body += screen_form(s, target[0], target[1] + hidden("digest", plan["digest"]), "",
+                                    "Retirer ces composants" if many else "Fermer ces ouvertures", danger=True, ask="J’ai un instantané de la VM et je confirme le retrait.", confirmation=confirmation)
         out += card(name, body)
     return screen(out)
 

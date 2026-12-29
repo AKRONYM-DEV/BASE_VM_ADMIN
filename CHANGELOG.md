@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 0.7.26
+
+- **Composants inutiles, liste élargie** : client Active Directory (sssd, realmd, adcli), lecteur d'empreintes, surveillance de disques et de processeur physiques,
+  micrologiciels Wi-Fi, vidéo et audio, `at` et `psacct`, polices et sons du bureau, reste des conteneurs. Le client Active Directory reste si la VM est
+  membre d'un domaine ou si la connexion Linux passe par sssd ; le matériel n'est visé que sur une VM.
+- Un paquet dont un paquet conservé a besoin n'est plus affiché : les dépendances réelles sont lues dans la base RPM.
+- **Pare-feu** : l'écran propose de fermer les ouvertures sans service (Cockpit, client DHCPv6…), même si le paquet a été retiré à la main.
+
 ## 0.7.25
 
 - **Composants inutiles** : `iw` n'est plus listé, `tuned` en a besoin. Il bloquait le retrait de Bluetooth et laissait une ligne « Conservé » sans action
