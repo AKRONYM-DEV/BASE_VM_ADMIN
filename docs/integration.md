@@ -213,6 +213,7 @@ firewalld ouvre le port à tous et que le produit filtre lui-même (AkroSOC). AC
 
 Côté root : `cleanup.status(état, unité)` pour l'écran, `cleanup.count()` pour le menu, `cleanup.start(empreinte, state=…, unit=…, log=…,
 services=[…], busy_units=[…])`. `services` : unités du produit à retrouver actives. Le produit transmet l'empreinte affichée sans la modifier.
+`plan["openings"]` : services firewalld sans usage, fermés par la même action. L'empreinte couvre les paquets et ces ouvertures.
 
 ## Accès SSH dans les sauvegardes (0.7.24)
 

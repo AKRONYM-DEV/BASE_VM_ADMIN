@@ -26,27 +26,51 @@ else:                                   # tâche de fond : python3 -I .../base_v
     from base_vm_admin import firewall
     from base_vm_admin.system import TaskError, run, transient, unit_active, write_json_atomic
 
-# (clé, nom, raison, paquets). Les bibliothèques partagées ne sont pas listées : dnf retire celles qui ne servent plus.
+# (clé, nom, raison, paquets). Un paquet listé dont un paquet conservé a besoin est gardé sans être signalé (exemple : iw pour tuned).
 COMPONENTS = (
     ("cockpit", "Cockpit", "Administration à distance de la VM, ouverte sur le port 9090", ("cockpit", "cockpit-*")),
     ("legacy", "Anciens services réseau", "Échanges en clair ou accès sans contrôle",
      ("telnet-server", "telnet", "rsh", "rsh-server", "ypserv", "ypbind", "tftp-server", "vsftpd", "xinetd", "talk-server")),
     ("discovery", "Annonce sur le réseau", "Avahi et WSDD font connaître la VM au voisinage", ("avahi", "avahi-tools", "wsdd")),
+    ("directory", "Active Directory et annuaires", "Cette VM n'est rattachée à aucun domaine",
+     ("sssd", "sssd-*", "libsss_*", "libipa_hbac", "adcli", "adcli-selinux", "realmd", "oddjob*", "samba-common", "samba-common-tools", "samba-client",
+      "samba-winbind*", "python3-sss*")),
     ("containers", "Conteneurs", "Podman et Buildah ne servent à aucun de nos produits",
-     ("podman", "podman-*", "buildah", "skopeo", "netavark", "aardvark-dns", "passt", "passt-selinux", "catatonit")),
-    ("desktop", "Bureau graphique", "Bureau, navigateur et partage d'écran sur un serveur",
-     ("gdm", "gnome-*", "firefox", "mutter", "nautilus*", "xorg-x11-server-Xwayland", "flatpak*", "xdg-desktop-portal*", "orca", "ptyxis",
+     ("podman", "podman-*", "buildah", "skopeo", "netavark", "aardvark-dns", "passt", "passt-selinux", "catatonit", "containers-common",
+      "containers-common-extra", "container-selinux", "conmon", "crun", "runc", "criu", "criu-libs")),
+    ("desktop", "Bureau graphique, son et polices", "Bureau, navigateur et partage d'écran sur un serveur",
+     ("gdm", "gnome-*", "firefox", "mutter", "mutter-*", "nautilus*", "xorg-x11-server-Xwayland", "flatpak*", "xdg-desktop-portal*", "orca", "ptyxis",
       "papers*", "loupe", "snapshot", "baobab", "yelp*", "evolution-data-server*", "gvfs*", "tracker*", "ibus*", "open-vm-tools-desktop",
       "spice-vdagent", "speech-dispatcher*", "brltty", "pipewire*", "wireplumber*", "switcheroo-control", "tuned-ppd", "nm-connection-editor",
-      "rocky-backgrounds", "PackageKit-gtk3-module", "PackageKit-gstreamer-plugin")),
+      "rocky-backgrounds", "PackageKit-gtk3-module", "PackageKit-gstreamer-plugin", "accountsservice*", "adwaita-*", "alsa-*", "brlapi", "colord*",
+      "espeak-ng", "freerdp-libs", "gcr", "gcr-libs", "gcr3*", "geoclue2*", "gjs", "gstreamer1*", "gtk3", "gtk4", "gtkmm*", "gtksourceview*",
+      "iio-sensor-proxy", "low-memory-monitor", "mesa-*", "osinfo-db*", "pinentry-gnome3", "poppler*", "rtkit", "sound-theme-*", "upower*", "vte*",
+      "vulkan-loader", "xdg-user-dirs*", "python3-brlapi", "python3-louis", "python3-pyatspi", "python3-speechd", "startup-notification",
+      "default-fonts-*", "*-fonts", "urw-base35-*", "google-noto-*", "hunspell*", "enchant2")),
     ("printing", "Impression et numérisation", "Aucune imprimante ni scanner sur une appliance",
-     ("cups", "cups-browsed", "cups-client", "cups-filters*", "cups-ipptool", "cups-pk-helper", "sane-*", "libsane-*", "hplip*", "ipp-usb",
-      "gutenprint*", "foomatic*", "system-config-printer*", "ghostscript*", "enscript", "paps")),
+     ("cups", "cups-browsed", "cups-client", "cups-filesystem", "cups-filters*", "cups-ipptool", "cups-pk-helper", "sane-*", "libsane-*", "hplip*",
+      "ipp-usb", "gutenprint*", "foomatic*", "system-config-printer*", "ghostscript*", "enscript", "paps", "pnm2ppa", "python3-cups")),
     ("radio", "Bluetooth, Wi-Fi et modem", "Matériel absent d'une VM",
-     ("bluez", "bluez-obexd", "ModemManager", "NetworkManager-wifi", "NetworkManager-wwan", "NetworkManager-bluetooth", "NetworkManager-adsl",
-      "wpa_supplicant")),                # pas « iw » : tuned en dépend
+     ("bluez", "bluez-obexd", "ModemManager", "ModemManager-glib", "NetworkManager-wifi", "NetworkManager-wwan", "NetworkManager-bluetooth",
+      "NetworkManager-adsl", "wpa_supplicant", "iw", "wireless-regdb", "mobile-broadband-provider-info")),
+    ("fingerprint", "Lecteur d'empreintes", "Connexion par empreinte digitale, sans objet sur une VM", ("fprintd", "fprintd-pam")),
+    ("hardware", "Surveillance de matériel physique", "Disques, baies et processeur gérés par l'hyperviseur",
+     ("smartmontools", "smartmontools-selinux", "mcelog", "rasdaemon", "ledmon", "ledmon-libs", "libstoragemgmt", "python3-libstoragemgmt", "fwupd",
+      "fwupd-*", "bolt")),
+    ("firmware", "Micrologiciels Wi-Fi, vidéo et audio", "Matériel absent d'une VM",
+     ("amd-gpu-firmware", "nvidia-gpu-firmware", "intel-gpu-firmware", "intel-audio-firmware", "intel-vsc-firmware", "cirrus-audio-firmware",
+      "atheros-firmware", "brcmfmac-firmware", "iwlwifi-*-firmware", "mt7xxx-firmware", "nxpwireless-firmware", "tiwilink-firmware")),
+    ("tasks", "Services annexes", "Tâches ponctuelles (at) et comptabilité des processus, jamais utilisées", ("at", "psacct")),
     ("packagekit", "PackageKit", "Installe des paquets à la demande de Cockpit ou du bureau", ("PackageKit", "PackageKit-*")),
 )
+VM_ONLY = ("fingerprint", "hardware", "firmware")          # rien à retirer sur une machine physique
+# Ouvertures livrées avec Rocky : service firewalld -> (paquet qui l'utilise, libellé)
+OPENINGS = {"cockpit": ("cockpit-ws", "Cockpit (9090)"), "mdns": ("avahi", "Annonce mDNS (5353/udp)"), "ipp": ("cups", "Impression (631)"),
+            "ipp-client": ("cups", "Client d'impression (631/udp)"), "samba-client": ("samba-client", "Client Samba (137, 138/udp)"),
+            "dhcpv6-client": ("", "Client DHCPv6 (546/udp)")}
+SPOOL = Path("/var/spool/at")
+RPM_DATABASES = (Path("/usr/lib/sysimage/rpm/rpmdb.sqlite"), Path("/var/lib/rpm/rpmdb.sqlite"))
+COUNT_CACHE = Path("/run/bva-cleanup.json")
 # Jamais retirés, même comme dépendance : démarrage, accès, réseau, sécurité, hyperviseur et composants des produits.
 PROTECTED = re.compile(
     r"(kernel|systemd|openssh|openssl|firewalld|selinux-policy|policycoreutils|libselinux|dnf|libdnf|yum|rpm|nginx|postgresql|keepalived|git|sudo|"
@@ -81,6 +105,33 @@ for names, clean in json.load(sys.stdin):
 print(json.dumps(result))
 """
 
+# Paquets installés avec leurs dépendances réelles : [[nom, raison, éditeur, [noms requis]]].
+GRAPH = r"""
+import json
+import dnf
+base = dnf.Base()
+base.conf.read()
+base.fill_sack(load_system_repo=True, load_available_repos=False)
+every = base.sack.query().installed().run()
+known, result = {}, []
+def providers(need):
+    text = str(need)
+    if text not in known:
+        found = {p.name for p in base.sack.query().installed().filter(provides=need)}
+        if not found and text.startswith("/"):
+            found = {p.name for p in base.sack.query().installed().filter(file=text)}
+        known[text] = found
+    return known[text]
+for p in every:
+    needs = set()
+    for need in p.requires:
+        if not str(need).startswith("rpmlib("):
+            needs |= providers(need)
+    result.append([p.name, p.reason, p.vendor or "", sorted(needs - {p.name})])
+base.close()
+print(json.dumps(result))
+"""
+
 
 def installed():
     code, text = run(["rpm", "-qa", "--qf", "%{NAME}\\n"], 60)
@@ -89,22 +140,141 @@ def installed():
     return sorted(set(text.split()))
 
 
-def present(names=None):
-    """{clé: paquets de la liste réellement installés}."""
-    names = installed() if names is None else names
-    found = {key: [n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns)] for key, _, _, patterns in COMPONENTS}
-    # PackageKit-gtk3-module appartient au bureau : un paquet n'est compté qu'une fois.
+def matching(names):
+    """{clé: paquets de la liste présents}. Un paquet n'est compté qu'une fois (PackageKit-gtk3-module appartient au bureau)."""
     seen, result = set(), {}
-    for key, items in found.items():
-        items = [n for n in items if n not in seen]
+    for key, _, _, patterns in COMPONENTS:
+        items = [n for n in names if n not in seen and any(fnmatch.fnmatchcase(n, p) for p in patterns)]
         seen.update(items)
+        if items and (key not in VM_ONLY or virtual()):
+            result[key] = items
+    return result
+
+
+def graph():
+    code, text = run([PYTHON, "-I", "-c", GRAPH], 120)
+    try:
+        if code:
+            raise ValueError
+        return [(name, reason, vendor, needs) for name, reason, vendor, needs in json.loads(text.strip().splitlines()[-1])]
+    except (ValueError, IndexError, TypeError):
+        raise TaskError("Lecture des dépendances impossible : dnf ne répond pas ou est déjà utilisé.") from None
+
+
+def present(packages=None):
+    """{clé: paquets à retirer} : la liste, moins tout ce dont un paquet conservé a besoin, directement ou non."""
+    packages = graph() if packages is None else packages
+    found = matching(sorted({p[0] for p in packages}))
+    held = {key for key in found if blocked(key)}
+    targets = {n for key, items in found.items() if key not in held for n in items}
+    needs = {}
+    for name, _, _, required in packages:
+        needs.setdefault(name, set()).update(required)
+    queue = [name for name, reason, vendor, _ in packages
+             if name not in targets and (reason != "dependency" or unsafe({"name": name, "user": False, "vendor": vendor}))]
+    kept = set(queue)
+    while queue:
+        for name in needs.get(queue.pop(), ()):
+            if name not in kept:
+                kept.add(name)
+                queue.append(name)
+    result = {}
+    for key, items in found.items():
+        items = items if key in held else [n for n in items if n not in kept]
         if items:
             result[key] = items
     return result
 
 
+def stamp():
+    for path in RPM_DATABASES:
+        try:
+            info = path.stat()
+            return [info.st_mtime_ns, info.st_size]
+        except OSError:
+            continue
+    return []
+
+
 def count():
-    return len([key for key in present() if key != "containers" or not in_use()])
+    """Pour le menu : les dépendances ne sont relues que si la base RPM a changé."""
+    current, cache = stamp(), read(COUNT_CACHE)
+    if not current or cache.get("stamp") != current or cache.get("list") != listed():
+        found = present() if matching(installed()) else {}
+        cache = {"stamp": current, "list": listed(), "keys": list(found)}
+        try:
+            write_json_atomic(str(COUNT_CACHE), json.dumps(cache), mode=0o600)
+        except OSError:                 # /run en lecture seule pour ce service : recalculer la prochaine fois
+            pass
+    return len([key for key in cache["keys"] if not blocked(key)]) + bool(openings(installed()))
+
+
+def listed():
+    return hashlib.sha256(repr(COMPONENTS).encode()).hexdigest()[:16]
+
+
+def virtual():
+    return run(["systemd-detect-virt", "--vm", "--quiet"], 10)[0] == 0
+
+
+def blocked(key):
+    """Raison de garder tout un composant, ou ''."""
+    if key == "containers" and in_use():
+        return "des conteneurs existent sur cette VM"
+    if key == "directory":
+        return directory_used()
+    if key == "tasks" and pending_tasks():
+        return "des tâches « at » sont en attente"
+    return ""
+
+
+def pending_tasks():
+    try:
+        return any(p.is_file() and p.name[0] in "a=" for p in SPOOL.iterdir() if p.name != ".SEQ")
+    except OSError:
+        return False
+
+
+def authselect():
+    """[profil, options...] ; vide si authselect n'est pas utilisé."""
+    code, text = run(["authselect", "current", "--raw"], 15)
+    return text.split() if code == 0 else []
+
+
+def directory_used():
+    """La VM est membre d'un domaine, ou la connexion passe par sssd : ne rien retirer."""
+    if Path("/etc/krb5.keytab").exists():
+        return "cette VM est membre d'un domaine"
+    for path in (Path("/etc/sssd/sssd.conf"), *sorted(Path("/etc/sssd/conf.d").glob("*.conf"))):
+        try:
+            if re.search(r"^\s*(domains\s*=\s*\S|\[domain/)", path.read_text(encoding="utf-8", errors="replace"), re.M):
+                return "un annuaire est configuré dans sssd"
+        except OSError:
+            continue
+    profile = authselect()
+    if profile and profile[0] != "local":
+        return "la connexion Linux passe par le profil authselect « " + profile[0][:40] + " »"
+    return ""
+
+
+def openings(names):
+    """Services ouverts dans firewalld et sans usage une fois ces seuls paquets installés : [{service, label}]."""
+    try:
+        if not firewall.running():
+            return []
+        at = "--zone=" + firewall.zone()
+        opened = set(firewall.call(at, "--list-services").split()) | set(firewall.call("--permanent", at, "--list-services").split())
+    except TaskError:
+        return []
+    names = set(names)
+    return [{"service": service, "label": label} for service, (package, label) in OPENINGS.items()
+            if service in opened and (package not in names if package else not dhcpv6())]
+
+
+def dhcpv6():
+    """Une adresse ou des options sont reçues en DHCPv6 (ou l'état est illisible : garder la règle)."""
+    code, text = run(["nmcli", "-t", "-f", "DHCP6", "device", "show"], 15)
+    return bool(code) or "DHCP6.OPTION" in text
 
 
 def in_use():
@@ -164,8 +334,7 @@ def plan():
     found, rows = present(), []
     for key, label, reason, _ in COMPONENTS:
         if key in found:
-            rows.append({"key": key, "label": label, "reason": reason, "packages": found[key],
-                         "blocked": "des conteneurs existent sur cette VM" if key == "containers" and in_use() else ""})
+            rows.append({"key": key, "label": label, "reason": reason, "packages": found[key], "blocked": blocked(key)})
 
     def together():
         targets = sorted({p for row in rows if not row["blocked"] for p in row["packages"]})
@@ -183,8 +352,10 @@ def plan():
                 row["blocked"] = row["blocked"] or why
             targets, answer = [], {"remove": []}
     names = [p["name"] for p in answer["remove"]]
-    return {"components": rows, "remove": names, "extra": [n for n in names if n not in targets],
-            "size": sum(p["size"] for p in answer["remove"]), "digest": hashlib.sha256("\n".join(names).encode()).hexdigest() if names else ""}
+    closing = openings(set(installed()) - set(names))
+    return {"components": rows, "remove": names, "openings": closing, "extra": [n for n in names if n not in targets],
+            "size": sum(p["size"] for p in answer["remove"]), "digest": hashlib.sha256(
+                "\n".join(names + ["firewalld:" + o["service"] for o in closing]).encode()).hexdigest() if names or closing else ""}
 
 
 def read(state):
@@ -223,25 +394,19 @@ def active(services):
 
 def apply(digest, state, services):
     """Tâche de fond : recalcule, compare à ce qui a été confirmé, désinstalle, puis contrôle les services du produit."""
-    result = {"at": int(time.time()), "removed": [], "size": 0, "error": ""}
+    result = {"at": int(time.time()), "removed": [], "closed": [], "size": 0, "error": ""}
     try:
         current = plan()
         if current["digest"] != digest:
             raise TaskError("Les paquets ont changé depuis l'affichage. Rien n'a été retiré : actualiser la page et recommencer.")
         names, before = current["remove"], active(services)
-        if "gdm" in names:
-            run(["systemctl", "set-default", "multi-user.target"], 30)
-        print("Désinstallation de", len(names), "paquets :", " ".join(names), flush=True)
-        code, text = run(["dnf", "-y", "--disablerepo=*", "--setopt=clean_requirements_on_remove=False", "remove", *names], 1500)
-        print(text[-6000:], flush=True)
-        left = set(installed())
-        result["removed"] = [n for n in names if n not in left]
-        if code:
-            raise TaskError("dnf a échoué (code %d) : voir le journal." % code)
-        result["size"] = current["size"]
-        run(["systemctl", "daemon-reload"], 60)
-        if "cockpit" in names or "cockpit-ws" in names:
-            close_port()
+        if names:
+            uninstall(names, result)
+            result["size"] = current["size"]
+        for item in current["openings"]:
+            close(item["service"])
+            result["closed"].append(item["label"])
+            print("Pare-feu : ouverture retirée,", item["label"], flush=True)
         stopped = [s for s in before if not unit_active(s)]
         for service in stopped:
             run(["systemctl", "start", service], 120)
@@ -256,15 +421,29 @@ def apply(digest, state, services):
     return 1 if result["error"] else 0
 
 
-def close_port():
-    """Retire l'ouverture de Cockpit laissée dans firewalld ; un pare-feu arrêté n'est pas une erreur."""
-    try:
-        if firewall.running():
-            zone = "--zone=" + firewall.zone()
-            for mode in ((), ("--permanent",)):
-                run(["firewall-cmd", *mode, zone, "--remove-service=cockpit"], 20)
-    except TaskError as error:
-        print("Règle Cockpit du pare-feu conservée :", error, flush=True)
+def uninstall(names, result):
+    if "gdm" in names:
+        run(["systemctl", "set-default", "multi-user.target"], 30)
+    if "fprintd-pam" in names and "with-fingerprint" in authselect():      # avant le retrait : PAM ne doit pas appeler un module absent
+        code, text = run(["authselect", "disable-feature", "with-fingerprint"], 60)
+        if code:
+            raise TaskError("Connexion par empreinte non désactivée, rien n'a été retiré : " + " ".join(text.split())[-160:])
+    print("Désinstallation de", len(names), "paquets :", " ".join(names), flush=True)
+    code, text = run(["dnf", "-y", "--disablerepo=*", "--setopt=clean_requirements_on_remove=False", "remove", *names], 1500)
+    print(text[-6000:], flush=True)
+    left = set(installed())
+    result["removed"] = [n for n in names if n not in left]
+    if code:
+        raise TaskError("dnf a échoué (code %d) : voir le journal." % code)
+    run(["systemctl", "daemon-reload"], 60)
+
+
+def close(service):
+    """Retire un service de la zone, tout de suite et après redémarrage."""
+    at = "--zone=" + firewall.zone()
+    for mode in ((), ("--permanent",)):
+        if service in firewall.call(*mode, at, "--list-services").split():
+            firewall.call(*mode, at, "--remove-service=" + service)
 
 
 if __name__ == "__main__":
