@@ -4,6 +4,7 @@
 Même contrat que admin_operations : le produit fournit des états normalisés, sans secret, et indique les opérations
 qu'il sait faire. Une opération non proposée ne s'affiche pas. Aucun moteur (réseau, archives, pare-feu) n'est ici.
 """
+import re
 from .admin_operations import field, grid, muted, notice, tick, when
 from .admin_pages import a, card, check_list, definition, hidden, screen, screen_form, select, table, tag
 from .common_ui import h
