@@ -202,3 +202,9 @@ réglages à expiration. Les formulaires associés sont dans `admin_pages.py`.
 Le profil AkroSOC raccorde toutes ses 17 entrées ; historique des paramètres non secrets
 et audit, restauration globale par sauvegarde chiffrée. Les tests réseau réels restent
 à exécuter sur une VM Rocky Linux.
+
+## Pare-feu (0.7.22)
+
+`firewall.snapshot(port)` côté root, puis `admin_system.firewall_body([(nœud, état)])` sous l'écran Accès HTTPS. `port` seulement si
+firewalld ouvre le port à tous et que le produit filtre lui-même (AkroSOC). ACM et ARP écrivent des règles par réseau : appel sans `port`.
+`open_port` s'appelle après la mise en place du filtre du produit, jamais avant.

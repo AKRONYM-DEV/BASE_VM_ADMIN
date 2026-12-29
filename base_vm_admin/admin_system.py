@@ -4,6 +4,7 @@
 Même contrat que admin_operations : le produit fournit des états normalisés, sans secret, et indique les opérations
 qu'il sait faire. Une opération non proposée ne s'affiche pas. Aucun moteur (réseau, archives, pare-feu) n'est ici.
 """
+import re
 from .admin_operations import field, grid, muted, notice, tick, when
 from .admin_pages import a, card, check_list, definition, hidden, screen, screen_form, select, table, tag
 from .common_ui import h
@@ -212,6 +213,75 @@ def access_body(s, lists, *, client, port, url="/admin/access", stamp="", error=
     form = form.replace('<button class="btn primary"', '<button data-ask="Appliquer cette politique d’accès ?" class="btn primary"', 1)
     return screen((notice(error, "crit") if error else "") + card("Politique d’accès HTTPS", form + muted(
         engines + " Garder un accès console de secours." + (" " + note if note else ""))))
+
+
+def ssh_access_body(s, policy, *, client, url="/admin/access-ssh", confirmation=""):
+    """Réseaux autorisés en SSH, sous la politique HTTPS. policy : {"mode", "networks", "stamp", "port"}."""
+    fields = hidden("stamp", policy["stamp"]) + area(
+        "Réseaux autorisés en SSH", "ssh_networks", access_text(policy),
+        note="port %s – votre adresse : %s ; 0.0.0.0/0 = tout le monde" % (policy["port"], client or "inconnue"))
+    return screen(card("Accès SSH", screen_form(
+        s, url, "", fields, "Appliquer à SSH", ask="Je confirme : les autres réseaux perdront l’accès SSH.", confirmation=confirmation)
+        + muted("Les connexions SSH venant d’un autre réseau sont coupées. Garder un accès à la console de l’hyperviseur.")))
+
+
+SERVICES = {"ssh": "SSH (22)", "cockpit": "Cockpit (9090)", "http": "HTTP (80)", "https": "HTTPS (443)", "dhcpv6-client": "Client DHCPv6 (546/udp)"}
+
+
+def firewall_rules(rules):
+    """Règles détaillées firewalld en clair, regroupées : [(cible, action, [sources])] ; une règle non reconnue reste telle quelle."""
+    groups = {}
+    for rule in rules:
+        port = re.search(r'(?<!source-)port port="([0-9-]+)" protocol="(\w+)"', rule)
+        other = re.search(r'(?:service name|protocol value)="([\w-]+)"', rule)
+        source = re.search(r'source (NOT )?address="([^"]+)"', rule)
+        action = re.search(r"\b(accept|reject|drop)\b[^\"]*$", rule)
+        if not action or not (port or other) or re.search(r"destination|source mac|ipset|source-port|limit", rule):
+            groups.setdefault((rule, ""), [])
+            continue
+        target = port[1] + "/" + port[2] if port else SERVICES.get(other[1], other[1])
+        family = {"ipv4": "toutes les adresses IPv4", "ipv6": "toutes les adresses IPv6"}.get(
+            (re.search(r'family="(ipv[46])"', rule) or ["", ""])[1], "toutes les adresses")
+        text = ("sauf " if source[1] else "") + source[2] if source else family
+        found = groups.setdefault((target, "autorisé" if action[1] == "accept" else "bloqué"), [])
+        if text not in found:
+            found.append(text)
+    return [(target, action, sources) for (target, action), sources in groups.items()]
+
+
+def firewall_body(nodes, *, console="", filtered=True, advice=None):
+    """Pare-feu de la VM, en lecture seule. nodes : [(nom, base_vm_admin.firewall.snapshot())].
+
+    console : nom du service dont le port est suivi ("state") ; filtered : les réseaux autorisés du produit le filtrent ;
+    advice : {"rules", "closed", "kept"} -> conseil propre au produit."""
+    out = ""
+    for name, wall in nodes:
+        title = "Pare-feu de la VM" + (" – " + name if len(nodes) > 1 else "")
+        if not wall or wall.get("error"):
+            out += card(title, tag("État illisible", "crit") + muted((wall or {}).get("error") or "Aucune réponse."))
+            continue
+        if not wall.get("running"):
+            out += card(title, tag("firewalld arrêté", "warn") + muted("Aucune connexion n’est filtrée par firewalld."))
+            continue
+        rows, note = [], ""
+        if wall.get("state"):
+            label, kind = {"open": ("Ouvert, filtré par les réseaux autorisés", "ok") if filtered else ("Ouvert à tous les réseaux", "warn"),
+                           "rules": ("Limité par des règles ajoutées à la main", "warn"), "closed": ("Fermé", "crit")}[wall["state"]]
+            rows.append((console + " (port " + str(wall["port"]) + ")", tag(label, kind)))
+            key = "kept" if wall["state"] == "open" and not wall.get("kept") else wall["state"]
+            note = (advice or {}).get(key, "")
+        rows += [("Zone", code(wall["zone"]) + (" " + tag("laisse tout passer", "warn") if wall.get("everything") else "")),
+                 ("Ouvert dans firewalld", "<br>".join([h(SERVICES.get(x, x)) for x in wall["services"]] + [h(x) for x in wall["ports"]]) or "rien")]
+        body = '<dl class="kv">' + "".join("<dt>" + h(k) + "</dt><dd>" + v + "</dd>" for k, v in rows) + "</dl>" + (muted(note) if note else "")
+        rules = firewall_rules(wall["rules"])
+        if rules:
+            body += table(("Accès", "Décision", "Adresses"), [
+                (h(target), tag(action, "ok" if action == "autorisé" else "neutral") if action else "", "<br>".join(h(x) for x in sources))
+                for target, action, sources in rules])
+        if wall.get("hidden"):
+            body += muted(str(wall["hidden"]) + " autres règles non affichées.")
+        out += card(title, body)
+    return screen(out)
 
 
 # ------------------------------------------------------------------ sauvegardes

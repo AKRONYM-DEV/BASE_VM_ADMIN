@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.7.22
+
+- **Pare-feu de la VM, commun à ACM, ARP et AkroSOC** : `firewall.py` lit firewalld (zone, services, ports, règles) et
+  `admin_system.firewall_body` l'affiche en clair, regroupé par port. Lecture seule ; chaque produit garde son réglage des réseaux autorisés.
+- `firewall.open_port` ouvre le port d'une console, tout de suite et après redémarrage.
+- `firewall.ssh_access` et `admin_system.ssh_access_body` : réseaux autorisés en SSH, pour les produits qui n'ont pas déjà ce réglage.
+
 ## 0.7.21
 
 - Menu Administration d'ACM : « Autorités ACME » retiré, ACM lui consacre un onglet.
