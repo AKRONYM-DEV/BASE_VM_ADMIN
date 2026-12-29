@@ -20,6 +20,7 @@ MARKERS = {
     "Sécurité": ('name="totp_admin"', 'name="ssh_restreint"', "Rechiffrer maintenant<"),
     "Journal SSO": ("<th>Étape</th>",),
     "Historique": ("Historique de configuration</h2>", "Journal d'audit <small"),
+    "Composants inutiles": ("Retirer ces composants<",),
     "Outil DNS": ('name="transport"',),
 }
 

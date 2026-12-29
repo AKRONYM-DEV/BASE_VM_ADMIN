@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.7.23
+
+- **Composants inutiles** (`cleanup.py`, écran `admin_system.cleanup_body`, menu Maintenance) : Cockpit, bureau graphique, conteneurs, impression,
+  Bluetooth, Wi-Fi, annonce réseau et anciens services. La VM simule le retrait avec dnf, affiche tout ce qui partirait, puis désinstalle à la demande.
+- Un retrait qui emporterait un paquet protégé, installé volontairement ou d'un autre éditeur est abandonné pour ce composant. Services du produit
+  contrôlés après l'opération, ouverture de Cockpit retirée du pare-feu.
+
 ## 0.7.22
 
 - **Pare-feu de la VM, commun à ACM, ARP et AkroSOC** : `firewall.py` lit firewalld (zone, services, ports, règles) et
