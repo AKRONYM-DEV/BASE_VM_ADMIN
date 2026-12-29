@@ -13,9 +13,9 @@ class Catalog(unittest.TestCase):
         arp=catalog.route_map("ARP")
         acm=catalog.route_map("ACM")
         soc=catalog.route_map("AKROSOC")
-        self.assertEqual(len(arp),19)
-        self.assertEqual(len(acm),20)
-        self.assertEqual(len(soc),17)
+        self.assertEqual(len(arp),20)
+        self.assertEqual(len(acm),21)
+        self.assertEqual(len(soc),18)
         self.assertIn("edl",arp);self.assertIn("akrosoc",arp)
         self.assertIn("akrosoc",acm);self.assertNotIn("akrosoc",soc)
         for profile in (acm,soc):

@@ -141,6 +141,15 @@ def updates(version, *, available="", checked=True, reboot=False, security=0, co
     return "ok", "À jour (" + version + ")" + (" · " + _n(count, "mise") + " à jour du système" if count else "")
 
 
+def cleanup(count, *, running=False, failed=False):
+    """Composants Rocky inutiles encore présents."""
+    if running:
+        return "info", "Nettoyage en cours"
+    if failed:
+        return "err", "Dernier nettoyage en échec"
+    return ("todo", _n(count, "composant") + " à retirer") if count else ("ok", "Aucun")
+
+
 def cortex(installed="", *, failed=False, running=False):
     if running:
         return "info", "Installation en cours"

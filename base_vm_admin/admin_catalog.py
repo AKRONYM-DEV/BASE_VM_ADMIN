@@ -41,7 +41,7 @@ GROUPS = MappingProxyType({
     "certificats": ("Certificats", ("https", "acm", "pki_admins")),
     "comptes": ("Comptes et connexion", ("users", "sso", "sso_logs")),
     "ha": ("Haute disponibilité", ("ha", "sync")),
-    "maintenance": ("Maintenance", ("backups", "verify", "support", "updates")),
+    "maintenance": ("Maintenance", ("backups", "cleanup", "verify", "support", "updates")),
     "reseau": ("Réseau", ("access", "dns", "network")),
     "securite": ("Sécurité", ("security", "ssh", "cortex", "edl", "vault")),
     "supervision": ("Supervision et journaux", ("alerts", "akrosoc", "history", "audit")),
@@ -79,6 +79,7 @@ FEATURES = (
     _feature("edl", "Liste de blocage (EDL)", "Adresses publiques qui accumulent les refus, bloquées par le Palo Alto.", "ARP EDL adapter", ("ARP",)),
     _feature("pki_admins", "Administrateurs PKI", "Comptes OpenBao de la PKI interne, distincts des comptes ACM.", "ACM PKI adapter", ("ACM",)),
     _feature("vault", "Coffre OpenBao", "État, déverrouillage et vTPM.", "ACM vault adapter", ("ACM",)),
+    _feature("cleanup", "Composants inutiles", "Paquets Rocky Linux à retirer de la VM : Cockpit, bureau, impression…", "cleanup"),
     _feature("audit", "Journal d’audit", "Connexions et actions des administrateurs.", "ACM audit adapter", ("ACM",)),
     _feature("sync", "Synchronisation du cluster", "Comparaison de la réplication et des fichiers appliqués.", "ACM replication adapter", ("ACM",), True),
     _feature("ha", "Haute disponibilité", "État, bascule contrôlée et adresses du cluster.", "ACM HA adapter", ("ACM",), True),
@@ -95,7 +96,7 @@ _ROUTES = {
         "sso_logs":"/admin/sso/logs","sso":"/admin/sso","acm":"/admin/acm",
         "alerts":"/admin/alerts","backups":"/admin/backups","history":"/history",
         "security":"/admin/securite","ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns",
-        "verify":"/admin/verify","support":"/admin/support","updates":"/admin/updates","users":"/users",
+        "verify":"/admin/verify","support":"/admin/support","updates":"/admin/updates","cleanup":"/admin/composants","users":"/users",
         "akrosoc":"/admin/akrosoc","edl":"/admin/edl",
     },
     "ACM": {
@@ -103,7 +104,7 @@ _ROUTES = {
         "sso_logs":"/admin/sso/journal","sso":"/admin/sso","alerts":"/admin/alerts",
         "backups":"/admin/backups","history":"/admin/versions","security":"/admin/security",
         "ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns","verify":"/admin/verify",
-        "support":"/admin/support","updates":"/admin/updates","users":"/admin/password",
+        "support":"/admin/support","updates":"/admin/updates","cleanup":"/admin/composants","users":"/admin/password",
         "pki_admins":"/pki/administrateurs",
         "akrosoc":"/admin/akrosoc","vault":"/admin/coffre","audit":"/admin/audit","sync":"/admin/synchronisation","ha":"/admin/reseau#cluster",
     },
@@ -112,7 +113,7 @@ _ROUTES = {
         "sso_logs":"/admin/sso/logs","sso":"/admin/sso","acm":"/admin/acm",
         "alerts":"/admin/alerts","backups":"/admin/backups","history":"/admin/history",
         "security":"/admin/security","ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns",
-        "verify":"/admin/verify","support":"/admin/support","updates":"/admin/updates","users":"/admin/users",
+        "verify":"/admin/verify","support":"/admin/support","updates":"/admin/updates","cleanup":"/admin/composants","users":"/admin/users",
     },
 }
 ROUTES = MappingProxyType({product:MappingProxyType(routes) for product,routes in _ROUTES.items()})

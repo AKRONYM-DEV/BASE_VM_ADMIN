@@ -6,7 +6,7 @@ qu'il sait faire. Une opération non proposée ne s'affiche pas. Aucun moteur (r
 """
 import re
 from .admin_operations import field, grid, muted, notice, tick, when
-from .admin_pages import a, card, check_list, definition, hidden, screen, screen_form, select, table, tag
+from .admin_pages import a, card, check_list, definition, hidden, refresh_note, screen, screen_form, select, table, tag
 from .common_ui import h
 
 
@@ -281,6 +281,47 @@ def firewall_body(nodes, *, console="", filtered=True, advice=None):
         if wall.get("hidden"):
             body += muted(str(wall["hidden"]) + " autres règles non affichées.")
         out += card(title, body)
+    return screen(out)
+
+
+# ------------------------------------------------------------------ composants inutiles
+def cleanup_body(nodes, s, *, submit, confirmation="", cluster_note="", url="/admin/composants"):
+    """Composants inutiles, simulation et retrait. nodes : [(nom, cleanup.status())] ; submit(nom) -> (URL, champs cachés) ou None."""
+    out = muted("Paquets Rocky Linux qui ne servent pas à cette appliance et élargissent sa surface d’attaque. Chaque retrait est simulé par la VM : "
+                "rien ne part sans figurer ci-dessous." + (" " + cluster_note if cluster_note else ""))
+    for name, state in nodes:
+        body, last = "", state.get("last") or {}
+        if last.get("at"):
+            count = len(last.get("removed") or [])
+            done = str(count) + (" paquet retiré" if count < 2 else " paquets retirés") + " le " + when(last["at"])
+            if last.get("error"):
+                body += notice("Dernier nettoyage en échec (" + done + ") : " + last["error"], "crit")
+            else:
+                body += notice(done + " (" + size(last.get("size") or 0) + " libérés). Services du produit contrôlés.", "ok")
+            if count:
+                body += details("Paquets retirés", pre("dnf install " + " ".join(last["removed"])) + muted("Cette commande les remettrait."))
+        if state.get("running"):
+            out += card(name, notice("Nettoyage en cours. La page s’actualise toute seule.", "warn") + refresh_note(url, True))
+            continue
+        plan = state.get("plan")
+        if not plan:
+            out += card(name, body + notice(state.get("error") or "Simulation indisponible.", "crit"))
+            continue
+        if not plan["components"]:
+            out += card(name, body + tag("Aucun composant inutile", "ok"))
+            continue
+        body += table(("Composant", "Pourquoi", "Paquets", "Décision"), [
+            (h(row["label"]), h(row["reason"]), details(str(len(row["packages"])), h(", ".join(row["packages"]))),
+             tag("Conservé", "warn") + " " + h(row["blocked"]) if row["blocked"] else tag("À retirer", "info")) for row in plan["components"]])
+        if plan["remove"]:
+            body += "<p><strong>" + str(len(plan["remove"])) + " paquets</strong> partiraient, soit " + h(size(plan["size"])) + ".</p>"
+            if plan["extra"]:
+                body += details("Dont " + str(len(plan["extra"])) + " dépendances devenues inutiles", h(", ".join(plan["extra"])))
+            target = submit(name)
+            if target:
+                body += screen_form(s, target[0], target[1] + hidden("digest", plan["digest"]), "", "Retirer ces composants", danger=True,
+                                    ask="J’ai un instantané de la VM et je confirme le retrait.", confirmation=confirmation)
+        out += card(name, body)
     return screen(out)
 
 
