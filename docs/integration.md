@@ -213,3 +213,9 @@ firewalld ouvre le port à tous et que le produit filtre lui-même (AkroSOC). AC
 
 Côté root : `cleanup.status(état, unité)` pour l'écran, `cleanup.count()` pour le menu, `cleanup.start(empreinte, state=…, unit=…, log=…,
 services=[…], busy_units=[…])`. `services` : unités du produit à retrouver actives. Le produit transmet l'empreinte affichée sans la modifier.
+
+## Accès SSH dans les sauvegardes (0.7.24)
+
+`ssh_backup.collect(profil)` au moment de la sauvegarde, dans l'archive chiffrée uniquement ; `ssh_backup.restore(données, profil, client)` une fois le produit
+restauré, et afficher les lignes renvoyées. Le service qui sauvegarde doit pouvoir lire `/home` et `/root` (`ProtectHome=read-only`), celui qui restaure doit
+pouvoir y écrire : sinon, lancer `python3 -I ssh_backup.py restore PROFIL` par `systemd-run --wait --pipe`.
