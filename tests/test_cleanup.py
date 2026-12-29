@@ -85,6 +85,14 @@ class Plan(unittest.TestCase):
             self.assertEqual(blocked["cockpit"], "")
             self.assertNotIn("bluez", plan["remove"])
 
+    def test_iw_belongs_to_tuned(self):
+        self.use({**BASE, "tuned": (["iw"],), "iw": ([],)})
+        self.assertEqual([row["key"] for row in cleanup.plan()["components"]], ["cockpit"])      # aucune ligne « Conservé »
+        self.use({**BASE, "tuned": (["iw"],), "iw": ([],), "bluez": ([],)})
+        plan = cleanup.plan()
+        self.assertIn("bluez", plan["remove"])
+        self.assertFalse({"iw", "tuned"} & set(plan["remove"]))
+
     def test_containers_in_use(self):
         self.use({**BASE, "podman": ([],)}, busy=True)
         plan = cleanup.plan()

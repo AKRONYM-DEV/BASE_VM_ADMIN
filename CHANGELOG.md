@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.7.25
+
+- **Composants inutiles** : `iw` n'est plus listé, `tuned` en a besoin. Il bloquait le retrait de Bluetooth et laissait une ligne « Conservé » sans action
+  possible.
+
 ## 0.7.24
 
 - **Accès SSH dans les sauvegardes, commun à ACM, ARP et AkroSOC** (`ssh_backup.py`, venu d'AkroSOC 0.8.5) : comptes d'administration avec leur mot de
