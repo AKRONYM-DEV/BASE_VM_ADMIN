@@ -271,7 +271,7 @@ def firewall_body(nodes, *, console="", filtered=True, advice=None):
             key = "kept" if wall["state"] == "open" and not wall.get("kept") else wall["state"]
             note = (advice or {}).get(key, "")
         rows += [("Zone", code(wall["zone"]) + (" " + tag("laisse tout passer", "warn") if wall.get("everything") else "")),
-                 ("Ouvert à tous", "<br>".join([h(SERVICES.get(x, x)) for x in wall["services"]] + [h(x) for x in wall["ports"]]) or "rien")]
+                 ("Ouvert dans firewalld", "<br>".join([h(SERVICES.get(x, x)) for x in wall["services"]] + [h(x) for x in wall["ports"]]) or "rien")]
         body = '<dl class="kv">' + "".join("<dt>" + h(k) + "</dt><dd>" + v + "</dd>" for k, v in rows) + "</dl>" + (muted(note) if note else "")
         rules = firewall_rules(wall["rules"])
         if rules:
