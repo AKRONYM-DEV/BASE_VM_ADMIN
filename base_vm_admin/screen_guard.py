@@ -14,7 +14,7 @@ MARKERS = {
     "Support et diagnostic": ("Démarrer la capture<",),
     "Comptes locaux": ("si nouveau mot de passe", "Scanner ce code avec", 'name="new2"'),
     "Réseau": ('name="gateway6"', "Vérifier les changements<", "Confirmer la nouvelle configuration<"),
-    "Accès HTTPS": ('name="client_networks"', 'name="admin_networks"', "Appliquer la politique"),
+    "Accès HTTPS": ('name="client_networks"', 'name="admin_networks"', "Appliquer la politique", 'name="ssh_networks"', "Pare-feu de la VM"),
     "Sauvegardes": ("Sauvegarder maintenant<", 'name="key" type="password"', "Changer de clé<"),
     "Certificats depuis ACM": ('name="acm_ca"', 'name="service_ca"'),
     "Sécurité": ('name="totp_admin"', 'name="ssh_restreint"', "Rechiffrer maintenant<"),
