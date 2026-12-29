@@ -44,7 +44,7 @@ COMPONENTS = (
       "gutenprint*", "foomatic*", "system-config-printer*", "ghostscript*", "enscript", "paps")),
     ("radio", "Bluetooth, Wi-Fi et modem", "Matériel absent d'une VM",
      ("bluez", "bluez-obexd", "ModemManager", "NetworkManager-wifi", "NetworkManager-wwan", "NetworkManager-bluetooth", "NetworkManager-adsl",
-      "wpa_supplicant", "iw")),
+      "wpa_supplicant")),                # pas « iw » : tuned en dépend
     ("packagekit", "PackageKit", "Installe des paquets à la demande de Cockpit ou du bureau", ("PackageKit", "PackageKit-*")),
 )
 # Jamais retirés, même comme dépendance : démarrage, accès, réseau, sécurité, hyperviseur et composants des produits.
