@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.7.24
+
+- **Accès SSH dans les sauvegardes, commun à ACM, ARP et AkroSOC** (`ssh_backup.py`, venu d'AkroSOC 0.8.5) : comptes d'administration avec leur mot de
+  passe haché et leurs clés, mode « clé uniquement », réseaux autorisés, empreinte SSH de la VM et clé de déploiement. Le produit donne ses chemins et range
+  le résultat dans son archive chiffrée.
+- Restauré en ajout, seulement sur une autre machine. L'archive de l'autre nœud d'un cluster ne remplace ni l'empreinte ni la clé de déploiement.
+
 ## 0.7.23
 
 - **Composants inutiles** (`cleanup.py`, écran `admin_system.cleanup_body`, menu Maintenance) : Cockpit, bureau graphique, conteneurs, impression,
