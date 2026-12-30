@@ -6,7 +6,7 @@ from base_vm_admin import admin_operations as operations, notifications
 
 class Catalog(unittest.TestCase):
     def test_matrix(self):
-        for p in catalog.PRODUCTS:
+        for p in set(catalog.PRODUCTS)-{"AKROKET"}:                # AkroKet : raccordement progressif
             routes=catalog.route_map(p)
             for key in ("ssh","dns","cortex","alerts","backups","updates","network","https","support","security","users"):
                 self.assertIn(key,routes,(p,key))
@@ -16,6 +16,7 @@ class Catalog(unittest.TestCase):
         self.assertEqual(len(arp),20)
         self.assertEqual(len(acm),21)
         self.assertEqual(len(soc),18)
+        self.assertEqual(set(catalog.route_map("AKROKET")),{"https","access","sso","sso_logs","users","backups","history","verify","vault"})
         self.assertIn("edl",arp);self.assertIn("akrosoc",arp)
         self.assertIn("akrosoc",acm);self.assertNotIn("akrosoc",soc)
         for profile in (acm,soc):

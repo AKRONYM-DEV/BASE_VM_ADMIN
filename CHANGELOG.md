@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.7.28
+
+- **Rôle « technicien »**, entre administrateur et lecteur, pour le SSO et les comptes locaux. Réservé aux produits qui le demandent : ACM, ARP et AkroSOC ne changent pas.
+- **AkroKet dans le menu d'administration commun** : certificat, accès HTTPS, SSO et son journal, comptes, sauvegardes, historique, contrôle, coffre OpenBao.
+- Comptes : nom affiché et confirmation d'identité, à la demande du produit.
+
 ## 0.7.27
 
 - **Assistant d'installation commun** (`setup_assistant.py`, repris d'AkroKet 0.4.0) : page temporaire sur 9443 avec code d'accès, réglages de la VM, disque de sauvegarde,

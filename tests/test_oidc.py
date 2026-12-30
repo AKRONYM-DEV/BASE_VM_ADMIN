@@ -118,6 +118,15 @@ class Form(unittest.TestCase):
             oidc.parse_form(dict(self.base, allowed_users='a b$'), None, readers=False)
         self.assertIn('Utilisateurs autorisés', str(error.exception))
 
+    def test_technicians(self):
+        config, _ = oidc.parse_form(dict(self.base, enabled='on', technician_groups='tech', reader_groups='vue'), None, technicians=True)
+        def role(*groups):
+            return oidc.authorized(config, {'preferred_username': 'x', 'groups': list(groups)})[1]
+        self.assertEqual((role('tech'), role('vue', '/equipe/tech'), role('vue'), role('autre')), ('technicien', 'technicien', 'lecteur', None))
+        ignored, _ = oidc.parse_form(dict(self.base, reader_groups='vue', technician_groups='tech'), None)
+        self.assertNotIn('technician_groups', ignored)                      # ACM, ARP et AkroSOC inchangés
+        self.assertIn('ne contient pas', oidc.refusal_reason({**config, 'reader_groups': []}, {'preferred_username': 'x'}))
+
     def test_authorization_request(self):
         login = oidc.authorization_request(CONFIG, 'https://arp.example.test/cb')
         query = parse_qs(urlsplit(login['url']).query)

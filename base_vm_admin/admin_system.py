@@ -343,7 +343,7 @@ def key_notice(new_key):
 
 
 def backups_body(nodes, s, *, contents, directory, key_hint, action, download=None, new_key=None, importer="", import_note="", restore_note="",
-                 confirmation="", notices=(), keep=None, job="", extra=""):
+                 confirmation="", notices=(), keep=None, job="", extra="", hour="01 h 15"):
     """Écran Sauvegardes unique.
 
     nodes : [(nom, état)] ; état : {"error"} ou {"key_id", "key_created", "ok_at", "last_error", "free_pct", "dedicated", "running",
@@ -351,7 +351,7 @@ def backups_body(nodes, s, *, contents, directory, key_hint, action, download=No
     action(op, nœud, archive) -> (URL, champs cachés) ou None ; op : create, newkey, restore, delete, keep.
     importer : formulaire d'import du produit ; confirmation : preuve d'identité pour la clé et la restauration ; keep : rétention réglable."""
     out = "".join(notice(text, kind) for text, kind in notices) + (key_notice(new_key) if new_key else "")
-    out += muted("Sauvegarde chaque nuit à 01 h 15 : " + contents + ". Archives chiffrées (X25519 + AES-256-GCM) dans " + directory
+    out += muted("Sauvegarde chaque nuit à " + hour + " : " + contents + ". Archives chiffrées (X25519 + AES-256-GCM) dans " + directory
                  + ", à copier hors de la VM.")
     if importer or import_note:
         out += '<section class="card">' + details("Importer une sauvegarde", importer + (muted(import_note) if import_note else "")) + "</section>"

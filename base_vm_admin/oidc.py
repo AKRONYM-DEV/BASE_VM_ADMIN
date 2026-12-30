@@ -9,7 +9,7 @@ secret client et les connexions en attente (state, binding, nonce, verifier) là
     valid_state(state, binding)                   format des valeurs revenues du navigateur
     discover(config)                              .well-known/openid-configuration (points de terminaison)
     exchange_code(config, secret, code, verifier, nonce, redirect_uri)   jeton d'identité vérifié -> revendications
-    authorized(config, revendications)            (utilisateur, « admin » | « lecteur » | None)
+    authorized(config, revendications)            (utilisateur, « admin » | « technicien » | « lecteur » | None)
     refusal_reason(config, revendications)        motif lisible d'un refus de droits
     diagnose(message)                             explication et correction d'une erreur (journal SSO)
 
@@ -65,9 +65,10 @@ def names(text, label):
     return values
 
 
-def parse_form(values, current, readers=True):
+def parse_form(values, current, readers=True, technicians=False):
     """Formulaire d'administration validé -> (config sans métadonnées, nouveau secret ou None).
-    readers=False : produit sans rôle lecteur (listes d'utilisateurs et de groupes autorisés = administrateurs)."""
+    readers=False : produit sans rôle lecteur (listes d'utilisateurs et de groupes autorisés = administrateurs).
+    technicians=True : rôle intermédiaire « technicien » (AkroKet)."""
     issuer = https_url((values.get('issuer') or '').strip().rstrip('/'), "URL de l'émetteur")
     client_id = (values.get('client_id') or '').strip()
     if not re.fullmatch(r'[!-~]{1,255}', client_id):
@@ -97,8 +98,10 @@ def parse_form(values, current, readers=True):
         users = names(values.get('allowed_users'), 'Utilisateurs autorisés')
         groups = names(values.get('allowed_groups'), 'Groupes autorisés')
         reader_users = reader_groups = []
+    technician_users = names(values.get('technician_users'), 'Techniciens (utilisateurs)') if technicians else []
+    technician_groups = names(values.get('technician_groups'), 'Techniciens (groupes)') if technicians else []
     enabled = values.get('enabled') == 'on'
-    if enabled and not (users or groups or reader_users or reader_groups):
+    if enabled and not (users or groups or reader_users or reader_groups or technician_users or technician_groups):
         raise OidcError("Indiquer au moins un utilisateur ou un groupe autorisé avant d'activer le SSO.")
     ca_pem = (values.get('ca_pem') or '').strip()
     if ca_pem:
@@ -113,6 +116,8 @@ def parse_form(values, current, readers=True):
               'allowed_groups': groups, 'ca_pem': ca_pem or None}
     if readers:
         config.update(reader_users=reader_users, reader_groups=reader_groups)
+    if technicians:
+        config.update(technician_users=technician_users, technician_groups=technician_groups)
     return config, secret or None
 
 
@@ -149,12 +154,14 @@ def claim_groups(config, claims):
 
 
 def authorized(config, claims):
-    """(utilisateur, rôle) : « admin », « lecteur » ou None si aucun utilisateur ni groupe autorisé ne correspond."""
+    """(utilisateur, rôle) : « admin », « technicien » (produits qui l'ont), « lecteur » ou None si aucun utilisateur ni groupe autorisé ne correspond."""
     user = claims.get(config['username_claim'])
     user = user if isinstance(user, str) else 'utilisateur SSO'
     groups = claim_groups(config, claims)
     if user in config.get('allowed_users', []) or groups & set(config.get('allowed_groups', [])):
         return user, 'admin'
+    if user in config.get('technician_users', []) or groups & set(config.get('technician_groups', [])):
+        return user, 'technicien'
     if user in config.get('reader_users', []) or groups & set(config.get('reader_groups', [])):
         return user, 'lecteur'
     return user, None
@@ -167,7 +174,7 @@ def refusal_reason(config, claims):
         return f"Attributs {claim} et {groups_claim} absents du jeton d’identité."
     if not claims.get(claim):
         return f"Attribut {claim} absent du jeton d’identité et aucun groupe autorisé."
-    if groups_claim not in claims and (config.get('allowed_groups') or config.get('reader_groups')):
+    if groups_claim not in claims and (config.get('allowed_groups') or config.get('technician_groups') or config.get('reader_groups')):
         return (f"Compte {claims[claim]} authentifié, mais le jeton ne contient pas l’attribut {groups_claim} : "
                 "aucun groupe n’a pu être vérifié.")
     return f"Compte {claims[claim]} authentifié mais aucun utilisateur ou groupe autorisé ne correspond."

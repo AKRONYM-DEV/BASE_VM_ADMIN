@@ -521,7 +521,7 @@ def dns_body(s, form=None, result=None, *, nodes=(), types=None, url="/admin/dns
     return screen(body)
 
 
-def sso_body(s, config, *, redirect_uri, has_secret, readers=False, cluster=False,
+def sso_body(s, config, *, redirect_uri, has_secret, readers=False, technicians=False, cluster=False,
              note="", confirmation="", url="/admin/sso", default_label="SSO"):
     """Champs OIDC de oidc.parse_form, communs aux produits avec/sans lecteurs.
 
@@ -540,6 +540,7 @@ def sso_body(s, config, *, redirect_uri, has_secret, readers=False, cluster=Fals
     fields+=input_("Claim groupes","groups_claim",cfg.get("groups_claim") or "groups",maxlen=64)
     roles=[("allowed_users","Administrateurs — utilisateurs" if readers else "Utilisateurs autorisés"),
            ("allowed_groups","Administrateurs — groupes" if readers else "Groupes autorisés")]
+    if technicians: roles += [("technician_users","Techniciens — utilisateurs"),("technician_groups","Techniciens — groupes")]
     if readers: roles += [("reader_users","Lecteurs — utilisateurs"),("reader_groups","Lecteurs — groupes")]
     for field,label in roles:
         fields+='<label>'+h(label)+'<textarea name="'+h(field)+'" rows="3" maxlength="4000">'+h("\n".join(cfg.get(field) or []))+'</textarea></label>'

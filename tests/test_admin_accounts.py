@@ -41,6 +41,20 @@ class Users(unittest.TestCase):
         self.assertIn(b"data-ask", common_ui.asset("admin-refresh.js")[0])
 
 
+class ThreeRoles(unittest.TestCase):
+    def test_roles_are_explicit(self):
+        roles = ("admin", "technicien", "lecteur")
+        html = accounts.users_body([{"name": "a", "role": "technicien"}, {"name": "b", "role": "lecteur", "denied": ("role",)}], S, current="", roles=roles, name_field=True,
+                                   confirmation=accounts.IDENTITY_REQUIRED)
+        a, b = html.split("<strong>")[1:3]
+        self.assertIn('value="role:admin">Passer admin', a)
+        self.assertNotIn("role:technicien", a)
+        self.assertNotIn("role:", b)
+        self.assertNotIn("promote", html)
+        self.assertIn('name="display_name"', html)
+        self.assertEqual(html.count(" disabled>"), 3)      # deux actions et la création, tant que l'identité n'est pas confirmée
+
+
 class Account(unittest.TestCase):
     def body(self, user=None, **kw):
         return accounts.account_body({"name": "a", "role": "admin", **(user or {})}, S, submit=lambda op: ("/" + op, "", "<b>" + op + "</b>"), **kw)

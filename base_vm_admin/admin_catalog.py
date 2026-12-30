@@ -78,7 +78,7 @@ FEATURES = (
     _feature("akrosoc", "AkroSOC", "Liaison HTTPS avec AkroSOC : inventaire pour la recherche de CVE et, sur ARP, observations par vhost.", "vm_inventory / ARP observation adapter", ("ARP","ACM")),
     _feature("edl", "Liste de blocage (EDL)", "Adresses publiques qui accumulent les refus, bloquées par le Palo Alto.", "ARP EDL adapter", ("ARP",)),
     _feature("pki_admins", "Administrateurs PKI", "Comptes OpenBao de la PKI interne, distincts des comptes ACM.", "ACM PKI adapter", ("ACM",)),
-    _feature("vault", "Coffre OpenBao", "État, déverrouillage et vTPM.", "ACM vault adapter", ("ACM",)),
+    _feature("vault", "Coffre OpenBao", "État, déverrouillage et vTPM.", "vault adapter", ("ACM","AKROKET")),
     _feature("cleanup", "Composants inutiles", "Paquets Rocky Linux à retirer de la VM : Cockpit, bureau, impression…", "cleanup"),
     _feature("audit", "Journal d’audit", "Connexions et actions des administrateurs.", "ACM audit adapter", ("ACM",)),
     _feature("sync", "Synchronisation du cluster", "Comparaison de la réplication et des fichiers appliqués.", "ACM replication adapter", ("ACM",), True),
@@ -115,6 +115,11 @@ _ROUTES = {
         "security":"/admin/security","ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns",
         "verify":"/admin/verify","support":"/admin/support","updates":"/admin/updates","cleanup":"/admin/composants","users":"/admin/users",
     },
+    # Écrans raccordés au fur et à mesure des versions d'AkroKet.
+    "AKROKET": {
+        "https":"/admin/https","access":"/admin/access","sso":"/admin/sso","sso_logs":"/admin/sso/logs","users":"/admin/users",
+        "backups":"/admin/backups","history":"/admin/history","verify":"/admin/verify","vault":"/admin/coffre",
+    },
 }
 ROUTES = MappingProxyType({product:MappingProxyType(routes) for product,routes in _ROUTES.items()})
 ARP_READER = frozenset(("acm","alerts","history","security","cortex","dns","edl"))
@@ -126,6 +131,7 @@ PARTIAL = MappingProxyType({
     "AKROSOC":MappingProxyType({
         "history":"Versions et audit ; retour arrière par sauvegarde",
     }),
+    "AKROKET":MappingProxyType({}),
 })
 PRODUCTS = tuple(ROUTES)
 
