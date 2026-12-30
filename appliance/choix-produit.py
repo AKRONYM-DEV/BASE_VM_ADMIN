@@ -75,6 +75,16 @@ PRODUCTS = {
                 'mount': '/var/backups/akrosoc',
                 'files': ('/usr/local/sbin/akrosoc-premier-demarrage',
                           '/etc/systemd/system/akrosoc-premier-demarrage.service', '/etc/akrosoc-kit.version')},
+    # Disque et restauration : dans l'assistant web du produit, pas dans ce sélecteur.
+    'AKROKET': {'title': 'AkroKet - Clients, contrats et tickets',
+                'repository': 'AKROKET', 'checkout': 'AKROKET', 'key': '/root/.ssh/akroket_deploy',
+                'assistant': '/usr/sbin/akroket-installer',
+                'kit': '/opt/akroket-kit', 'service': 'akroket-premier-demarrage.service',
+                'account': 'akroketadmin', 'gecos': 'Administrateur AkroKet',
+                'storage': False, 'minimum_tag': 'v0.5.0', 'vg': 'akroket', 'lv': 'sauvegardes',
+                'mount': '/var/backups/akroket',
+                'files': ('/usr/sbin/akroket-installer',
+                          '/etc/systemd/system/akroket-premier-demarrage.service', '/etc/akroket-kit.version')},
 }
 
 

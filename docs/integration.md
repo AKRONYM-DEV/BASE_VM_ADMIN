@@ -220,3 +220,14 @@ services=[…], busy_units=[…])`. `services` : unités du produit à retrouver
 `ssh_backup.collect(profil)` au moment de la sauvegarde, dans l'archive chiffrée uniquement ; `ssh_backup.restore(données, profil, client)` une fois le produit
 restauré, et afficher les lignes renvoyées. Le service qui sauvegarde doit pouvoir lire `/home` et `/root` (`ProtectHome=read-only`), celui qui restaure doit
 pouvoir y écrire : sinon, lancer `python3 -I ssh_backup.py restore PROFIL` par `systemd-run --wait --pipe`.
+
+## Assistant d'installation (0.7.27)
+
+`setup_assistant` porte toute la page temporaire. Le produit écrit un petit fichier qui crée un `setup_assistant.Produit` et appelle
+`principal(produit, fichier, sys.argv[1:])` ; exemple complet : `install/assistant.py` d'AkroKet.
+
+- `commande(valeurs, dossier)` renvoie la commande d'installation et ses variables. Le mot de passe est dans `dossier/mot-de-passe` (0600), jamais en argument.
+  L'installateur dépose ses clés dans ce même dossier (mémoire, effacé à la fin) et `cles(dossier)` les renvoie pour affichage unique.
+- L'installateur écrit `[Nom] étape` à chaque étape, puis `NON …` ou `AVIS …` pour les points à reprendre. Il ne doit pas recharger firewalld : le port 9443 n'est ouvert qu'en mémoire.
+- `champs` et `controler` ajoutent les réglages propres au produit. `compte` : compte Linux créé verrouillé par le choix de produit, dont l'assistant demande le mot de passe.
+- Non couvert : nœud 2 et échange de clés d'un cluster (ACM, ARP), désinstallation (ACM).

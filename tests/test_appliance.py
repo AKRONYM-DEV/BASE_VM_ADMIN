@@ -704,7 +704,7 @@ class Online(unittest.TestCase):
     def test_future_product_selection(self):
         steps, _ = self.choice.plan('AKROSOC', None)
         removals = [s for s in steps if s[0] == 'rm']
-        self.assertEqual(len(removals), 2)
+        self.assertEqual(len(removals), 3)
         self.assertTrue(any('/opt/arp-kit' in s for s in removals))
         self.assertTrue(any('/opt/akronym-cm-kit' in s for s in removals))
         with patch.object(self.choice, 'bundled', return_value=False):

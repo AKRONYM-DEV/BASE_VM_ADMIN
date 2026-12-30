@@ -50,10 +50,10 @@ flock -n 9 || die 'Une installation est deja en cours.'
 [[ ! -e /etc/akronym-appliance.version ]] || die 'OVA existante : utiliser son selecteur de premier demarrage.'
 [[ ! -e $CONFIG/produit ]] || die "Un produit est deja choisi : $(< "$CONFIG/produit"). Suivre la procedure de reprise."
 # Refuser les installations existantes, y compris celles provenant des installateurs historiques.
-for path in /etc/rpadmin /opt/rpadmin /var/lib/rpadmin /etc/akronym-cm /opt/akronym-cm /var/lib/akronym-cm /etc/akrosoc /opt/akrosoc /var/lib/akrosoc; do
+for path in /etc/rpadmin /opt/rpadmin /var/lib/rpadmin /etc/akronym-cm /opt/akronym-cm /var/lib/akronym-cm /etc/akrosoc /opt/akrosoc /var/lib/akrosoc /etc/akroket /opt/akroket /var/lib/akroket; do
     [[ ! -e $path ]] || die "Installation existante detectee : $path. Utiliser une nouvelle VM."
 done
-for account in arpadmin acmadmin rpadmin acm akrosocadmin akrosoc; do
+for account in arpadmin acmadmin rpadmin acm akrosocadmin akrosoc akroketadmin akroket; do
     if getent passwd "$account" >/dev/null; then die "Compte existant detecte : $account. Utiliser une nouvelle VM."; fi
 done
 systemctl is-active --quiet NetworkManager || die 'NetworkManager doit etre actif et le reseau configure.'

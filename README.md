@@ -14,6 +14,7 @@ l'autre est écrit, testé et corrigé une seule fois ici, puis embarqué par ch
 | `base_vm_admin/dns_tool.py` | Outil DNS : serveur au choix, UDP/TCP, récursion ou autorité, DNS sur HTTPS | tout compte ; bibliothèque ou commande JSON |
 | `base_vm_admin/oidc.py` | Connexion OpenID Connect : formulaire, requête PKCE, découverte, échange du code, vérification du jeton, rôles admin / lecteur, diagnostic des erreurs pour le journal SSO | processus de l'application ; dépend de `cryptography` |
 | `base_vm_admin/support.py` | Support et diagnostic : archive avec rapport de constats, mode debug temporaire, capture PCAP bornée ; profil propre au produit | root (outil privilégié ou unité transitoire) |
+| `base_vm_admin/setup_assistant.py` | Assistant d'installation temporaire (`https://IP:9443/`) : code d'accès, réseau avec retour arrière, disque, vTPM, suivi, remise unique des clés | root, service systemd temporaire ; Python 3.12 |
 | `base_vm_admin/system.py` | Commandes, unités systemd transitoires, journaux, empreintes | utilisé par les modules ci-dessus |
 
 Python 3.9+, bibliothèque standard uniquement ; `ssh-keygen` (openssh), `dnf`, `rpm`, `systemd-run` selon les modules ; `cryptography` pour `oidc` uniquement. Testé sous Rocky Linux 10.

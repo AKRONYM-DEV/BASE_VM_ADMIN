@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 0.7.27
+
+- **Assistant d'installation commun** (`setup_assistant.py`, repris d'AkroKet 0.4.0) : page temporaire sur 9443 avec code d'accès, réglages de la VM, disque de sauvegarde,
+  vTPM, suivi de l'installation et remise unique des clés. Le produit déclare ses étapes, sa commande, ses clés et ses champs propres.
+- Un changement de réseau est annulé tout seul si le navigateur ne retrouve pas la page. Assistant arrêté ou tué : l'ancien réseau revient.
+- **AkroKet dans le choix de produits** (AkroKet 0.5.0 et suivantes).
+- ACM, ARP et AkroSOC gardent leur assistant actuel ; ils pourront adopter celui-ci un par un.
+
 ## 0.7.26
 
 - **Composants inutiles, liste élargie** : client Active Directory (sssd, realmd, adcli), lecteur d'empreintes, surveillance de disques et de processeur physiques,
