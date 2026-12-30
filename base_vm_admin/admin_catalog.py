@@ -118,7 +118,7 @@ _ROUTES = {
     # Écrans raccordés au fur et à mesure des versions d'AkroKet.
     "AKROKET": {
         "https":"/admin/https","access":"/admin/access","sso":"/admin/sso","sso_logs":"/admin/sso/logs","users":"/admin/users",
-        "backups":"/admin/backups","history":"/admin/history","verify":"/admin/verify","vault":"/admin/coffre",
+        "backups":"/admin/backups","history":"/admin/history","verify":"/admin/verify","vault":"/admin/coffre","updates":"/admin/updates",
     },
 }
 ROUTES = MappingProxyType({product:MappingProxyType(routes) for product,routes in _ROUTES.items()})

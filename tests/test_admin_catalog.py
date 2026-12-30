@@ -16,7 +16,7 @@ class Catalog(unittest.TestCase):
         self.assertEqual(len(arp),20)
         self.assertEqual(len(acm),21)
         self.assertEqual(len(soc),18)
-        self.assertEqual(set(catalog.route_map("AKROKET")),{"https","access","sso","sso_logs","users","backups","history","verify","vault"})
+        self.assertEqual(set(catalog.route_map("AKROKET")),{"https","access","sso","sso_logs","users","backups","history","verify","vault","updates"})
         self.assertIn("edl",arp);self.assertIn("akrosoc",arp)
         self.assertIn("akrosoc",acm);self.assertNotIn("akrosoc",soc)
         for profile in (acm,soc):

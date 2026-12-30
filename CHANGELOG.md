@@ -3,7 +3,7 @@
 ## 0.7.28
 
 - **Rôle « technicien »**, entre administrateur et lecteur, pour le SSO et les comptes locaux. Réservé aux produits qui le demandent : ACM, ARP et AkroSOC ne changent pas.
-- **AkroKet dans le menu d'administration commun** : certificat, accès HTTPS, SSO et son journal, comptes, sauvegardes, historique, contrôle, coffre OpenBao.
+- **AkroKet dans le menu d'administration commun** : certificat, accès HTTPS, SSO et son journal, comptes, sauvegardes, historique, contrôle, mises à jour, coffre OpenBao.
 - Comptes : nom affiché et confirmation d'identité, à la demande du produit.
 
 ## 0.7.27

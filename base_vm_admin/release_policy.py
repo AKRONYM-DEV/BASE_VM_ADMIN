@@ -9,7 +9,7 @@ import shlex
 import stat
 from pathlib import Path
 
-PRODUCTS = {'ARP': 'REVERSE-PROXY', 'ACM': 'ACM', 'AKROSOC': 'AKROSOC'}
+PRODUCTS = {'ARP': 'REVERSE-PROXY', 'ACM': 'ACM', 'AKROSOC': 'AKROSOC', 'AKROKET': 'AKROKET'}
 HOST_KEY = 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
 TAG = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?')
 SHA = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
