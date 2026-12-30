@@ -384,8 +384,8 @@ def verify_body(nodes, *, url="/admin/verify", support_url="/admin/support", rec
 
     recipe : résultat de la recette fonctionnelle du produit ({"groups", "ok", "warn", "ko", "total"}), s'il en a une.
     """
-    body = ('<p class="muted">Contrôles en lecture seule : SELinux, pare-feu, services, espace disque, horloge. Diagnostic complet '
-            "(journaux, réseau, certificats) : " + a(support_url, "Support et diagnostic") + ". " + a(url, "Relancer") + "</p>" + note)
+    body = ('<p class="muted">Contrôles en lecture seule : SELinux, pare-feu, services, espace disque, horloge. '
+            + ("Diagnostic complet (journaux, réseau, certificats) : " + a(support_url, "Support et diagnostic") + ". " if support_url else "") + a(url, "Relancer") + "</p>" + note)
     if recipe_url:
         result = ""
         if recipe:
