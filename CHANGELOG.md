@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.7.30
+
+- **Microsoft 365** : `m365_mail.Session` sait aussi lire une boîte (`inbox`, `attachments`, `attachment`) ; l'envoi accepte une adresse de réponse, des en-têtes et des pièces jointes.
+
 ## 0.7.29
 
 - **AkroKet a toutes les briques du menu commun** : réseau, SSH, sécurité, alertes, certificats depuis ACM, Cortex, support, DNS, composants inutiles et liaison avec AkroSOC s'ajoutent.
