@@ -42,6 +42,7 @@ GROUPS = MappingProxyType({
     "comptes": ("Comptes et connexion", ("users", "sso", "sso_logs")),
     "ha": ("Haute disponibilité", ("ha", "sync")),
     "maintenance": ("Maintenance", ("backups", "cleanup", "verify", "support", "updates")),
+    "messagerie": ("Messagerie", ("mail",)),
     "reseau": ("Réseau", ("access", "dns", "network")),
     "securite": ("Sécurité", ("security", "ssh", "cortex", "edl", "vault")),
     "supervision": ("Supervision et journaux", ("alerts", "akrosoc", "history", "audit")),
@@ -79,6 +80,7 @@ FEATURES = (
     _feature("edl", "Liste de blocage (EDL)", "Adresses publiques qui accumulent les refus, bloquées par le Palo Alto.", "ARP EDL adapter", ("ARP",)),
     _feature("pki_admins", "Administrateurs PKI", "Comptes OpenBao de la PKI interne, distincts des comptes ACM.", "ACM PKI adapter", ("ACM",)),
     _feature("vault", "Coffre OpenBao", "État, déverrouillage et vTPM.", "vault adapter", ("ACM","AKROKET")),
+    _feature("mail", "Messagerie Microsoft 365", "Boîte lue et courriels envoyés par le produit.", "m365_mail", ("AKROKET",)),
     _feature("cleanup", "Composants inutiles", "Paquets Rocky Linux à retirer de la VM : Cockpit, bureau, impression…", "cleanup"),
     _feature("audit", "Journal d’audit", "Connexions et actions des administrateurs.", "ACM audit adapter", ("ACM",)),
     _feature("sync", "Synchronisation du cluster", "Comparaison de la réplication et des fichiers appliqués.", "ACM replication adapter", ("ACM",), True),
@@ -119,7 +121,7 @@ _ROUTES = {
         "https":"/admin/https","access":"/admin/access","sso":"/admin/sso","sso_logs":"/admin/sso/logs","users":"/admin/users",
         "backups":"/admin/backups","history":"/admin/history","verify":"/admin/verify","vault":"/admin/coffre","updates":"/admin/updates",
         "network":"/admin/reseau","acm":"/admin/acm","alerts":"/admin/alerts","security":"/admin/security","ssh":"/admin/ssh","cortex":"/admin/cortex",
-        "dns":"/admin/dns","support":"/admin/support","cleanup":"/admin/composants","akrosoc":"/admin/akrosoc",
+        "dns":"/admin/dns","support":"/admin/support","cleanup":"/admin/composants","akrosoc":"/admin/akrosoc","mail":"/admin/messagerie",
     },
 }
 ROUTES = MappingProxyType({product:MappingProxyType(routes) for product,routes in _ROUTES.items()})

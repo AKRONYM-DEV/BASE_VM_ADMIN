@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.7.31
+
+- Catalogue d'administration : tuile « Messagerie Microsoft 365 », pour les produits qui lisent ou envoient des courriels métier.
+
 ## 0.7.30
 
 - **Microsoft 365** : `m365_mail.Session` sait aussi lire une boîte (`inbox`, `attachments`, `attachment`) ; l'envoi accepte une adresse de réponse, des en-têtes et des pièces jointes.
