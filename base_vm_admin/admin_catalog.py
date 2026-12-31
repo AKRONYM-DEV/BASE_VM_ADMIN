@@ -75,7 +75,7 @@ FEATURES = (
     _feature("support", "Support et diagnostic", "Archive de diagnostic, debug et capture PCAP.", "support"),
     _feature("updates", "Version et mises à jour", "Versions du produit et paquets Rocky Linux.", "release_policy / os_updates"),
     _feature("users", "Comptes locaux", "Comptes d'administration et authentification.", "identity adapter"),
-    _feature("akrosoc", "AkroSOC", "Liaison HTTPS avec AkroSOC : inventaire pour la recherche de CVE et, sur ARP, observations par vhost.", "vm_inventory / ARP observation adapter", ("ARP","ACM")),
+    _feature("akrosoc", "AkroSOC", "Liaison HTTPS avec AkroSOC : inventaire pour la recherche de CVE et, sur ARP, observations par vhost.", "vm_inventory / ARP observation adapter", ("ARP","ACM","AKROKET")),
     _feature("edl", "Liste de blocage (EDL)", "Adresses publiques qui accumulent les refus, bloquées par le Palo Alto.", "ARP EDL adapter", ("ARP",)),
     _feature("pki_admins", "Administrateurs PKI", "Comptes OpenBao de la PKI interne, distincts des comptes ACM.", "ACM PKI adapter", ("ACM",)),
     _feature("vault", "Coffre OpenBao", "État, déverrouillage et vTPM.", "vault adapter", ("ACM","AKROKET")),
@@ -115,10 +115,11 @@ _ROUTES = {
         "security":"/admin/security","ssh":"/admin/ssh","cortex":"/admin/cortex","dns":"/admin/dns",
         "verify":"/admin/verify","support":"/admin/support","updates":"/admin/updates","cleanup":"/admin/composants","users":"/admin/users",
     },
-    # Écrans raccordés au fur et à mesure des versions d'AkroKet.
     "AKROKET": {
         "https":"/admin/https","access":"/admin/access","sso":"/admin/sso","sso_logs":"/admin/sso/logs","users":"/admin/users",
         "backups":"/admin/backups","history":"/admin/history","verify":"/admin/verify","vault":"/admin/coffre","updates":"/admin/updates",
+        "network":"/admin/reseau","acm":"/admin/acm","alerts":"/admin/alerts","security":"/admin/security","ssh":"/admin/ssh","cortex":"/admin/cortex",
+        "dns":"/admin/dns","support":"/admin/support","cleanup":"/admin/composants","akrosoc":"/admin/akrosoc",
     },
 }
 ROUTES = MappingProxyType({product:MappingProxyType(routes) for product,routes in _ROUTES.items()})

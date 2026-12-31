@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.7.29
+
+- **AkroKet a toutes les briques du menu commun** : réseau, SSH, sécurité, alertes, certificats depuis ACM, Cortex, support, DNS, composants inutiles et liaison avec AkroSOC s'ajoutent.
+- **Moteurs repris d'AkroSOC pour tous les produits** : `notifications.cycle()` (une alerte par canal, rappels, retour à la normale, PRTG) et `ssh_actions.py` (clés nominatives et mode « clé uniquement »).
+- Inventaire pour les CVE : AkroSOC accepte les VM AkroKet dès qu'il embarque cette version du socle.
+
 ## 0.7.28
 
 - **Rôle « technicien »**, entre administrateur et lecteur, pour le SSO et les comptes locaux. Réservé aux produits qui le demandent : ACM, ARP et AkroSOC ne changent pas.

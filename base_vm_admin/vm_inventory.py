@@ -19,7 +19,7 @@ from . import os_updates
 SCHEMA = 1
 MAX_BYTES = 1024 * 1024
 INTERVAL = 3 * 3600                    # un envoi toutes les trois heures suffit : AkroSOC cherche les CVE sans la VM
-PRODUCTS = ("ACM", "ARP", "AKROSOC")
+PRODUCTS = ("ACM", "ARP", "AKROSOC", "AKROKET")
 QUERY = "%{SOURCERPM}|%{EPOCHNUM}|%{VENDOR}|%{NAME}|%{VERSION}-%{RELEASE}\\n"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~^!:-]{0,127}")

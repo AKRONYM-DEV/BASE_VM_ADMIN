@@ -13,6 +13,7 @@ import struct
 import time
 from datetime import datetime, timezone
 from email.message import EmailMessage
+from http.client import HTTPException
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -382,6 +383,48 @@ def dispatch(ctx, config, notifications, only=None):
         except (AlertError, smtplib.SMTPException, OSError, ValueError, UnicodeError) as e:
             results[name] = describe(e)
     return results
+
+
+def cycle(ctx, config, found, previous=None, *, only=None, now=None):
+    """Un passage de surveillance. found : {clé: (gravité, message)} ; previous : état rendu par le passage précédent.
+
+    Rend (résultats par canal, nouvel état). Chaque canal garde ses propres envois : un envoi raté est refait au passage suivant.
+    only : essai d'un seul canal, sans toucher à l'état."""
+    previous, now, results = previous or {}, int(time.time() if now is None else now), {}
+    sent, pushed, since = dict(previous.get("sent") or {}), previous.get("prtg", 0), previous.get("since") or {}
+    if only and only not in (*CHANNELS, "prtg"):
+        raise AlertError("Canal inconnu.")
+    if only and not config[only].get("enabled"):
+        raise AlertError("Activer et enregistrer le canal avant de le tester.")
+    if only in CHANNELS:
+        return dispatch(ctx, config, [("new", "test", "warning", "Test de notification " + ctx.product + ".")], only=only), previous
+    for channel in () if only else CHANNELS:
+        if not config[channel].get("enabled"):
+            continue
+        known, events = sent.get(channel) or {}, []
+        for key, (level, message) in found.items():
+            old = known.get(key)
+            if not old or old["severity"] != level or now - old["at"] >= config["reminder_hours"] * 3600:
+                events.append(("new" if not old else "raised" if old["severity"] != level else "reminder", key, level, message))
+        events += [("resolved", key, "resolved", old["message"]) for key, old in known.items() if key not in found]
+        if events:
+            results.update(dispatch(ctx, config, events, only=channel))
+            if results[channel] == "ok":
+                told = {e[1] for e in events}
+                sent[channel] = {key: {"severity": level, "message": message, "at": now if key in told else known[key]["at"]} for key, (level, message) in found.items()}
+    if only or (config["prtg"].get("enabled") and now - pushed >= config["prtg"]["interval"] * 60 - 30):
+        levels = [level for level, _ in found.values()]
+        text = " ; ".join(message for _, message in found.values())[:1900] or "Aucune alerte"
+        try:
+            results["prtg"] = send_push(config, {"prtg": {"text": text, "result": [{"channel": "Alertes critiques", "value": levels.count("critical")},
+                                                                                       {"channel": "Avertissements", "value": levels.count("warning")}]}})
+        except (OSError, ValueError, KeyError, HTTPException) as error:
+            results["prtg"] = describe(error)
+        if results["prtg"] == "ok" and not only:
+            pushed = now
+    if only:
+        return results, previous
+    return results, {"sent": sent, "prtg": pushed, "since": {key: since.get(key, now) for key in found}}
 
 
 def configure_push(values, config, number):
