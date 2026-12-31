@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.7.32
+
+- Liaison AkroSOC : `vm_inventory.exchange()` envoie une demande et renvoie la réponse, avec la même liaison que l'inventaire.
+
 ## 0.7.31
 
 - Catalogue d'administration : tuile « Messagerie Microsoft 365 », pour les produits qui lisent ou envoient des courriels métier.

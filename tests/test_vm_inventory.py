@@ -68,15 +68,16 @@ class Inventory(unittest.TestCase):
             self.assertIn(text, body)
 
     def test_send_over_https(self):
-        seen, answer = [], [200]
+        seen, answer, content = [], [200], [b""]
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 seen.append((self.path, self.headers["X-Appliance"], self.headers["Authorization"], json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
                 self.send_response(answer[0])
                 self.send_header("Location", "https://ailleurs.test/")
-                self.send_header("Content-Length", "0")
+                self.send_header("Content-Length", str(len(content[0])))
                 self.end_headers()
+                self.wfile.write(content[0])
 
             def log_message(self, *args):
                 pass
@@ -94,6 +95,15 @@ class Inventory(unittest.TestCase):
             settings = {**SETTINGS, "url": "https://localhost:%d" % server.server_port, "ca": cert.read_text()}
             v.send(settings, GOOD)
             self.assertEqual(seen, [("/api/v1/appliance/inventory", "acm-01", "Bearer jeton-de-test-1234", GOOD)])
+            content[0] = b'{"ok":true}'
+            self.assertEqual(v.exchange(settings, "/api/v1/autre", {"a": 1}), {"ok": True})
+            self.assertEqual((seen[-1][0], seen[-1][3]), ("/api/v1/autre", {"a": 1}))
+            with self.assertRaisesRegex(v.InventoryError, "volumineuse"):
+                v.exchange(settings, "/api/v1/autre", {}, limit=5)
+            content[0] = b"<html>"
+            with self.assertRaisesRegex(v.InventoryError, "illisible"):
+                v.exchange(settings, "/api/v1/autre", {})
+            content[0] = b""
             for code, text in ((401, "refusé"), (404, "trop ancien"), (302, "HTTP 302"), (500, "HTTP 500")):
                 answer[0] = code
                 with self.assertRaises(v.InventoryError) as e:

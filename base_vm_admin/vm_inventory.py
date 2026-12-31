@@ -163,24 +163,35 @@ def link(values, previous=None):
 
 def send(settings, data, timeout=20):
     """Transmet un inventaire. Lève InventoryError avec une cause lisible ; jamais le jeton."""
+    exchange(settings, "/api/v1/appliance/inventory", data, timeout, "AkroSOC est trop ancien, le mettre à jour en 0.8.0 ou plus")
+
+
+def exchange(settings, path, data, timeout=20, missing="AkroSOC est trop ancien pour cette demande", limit=16 * 1024 * 1024):
+    """Demande à AkroSOC avec la liaison de la VM ; renvoie sa réponse JSON."""
     body = json.dumps(data, ensure_ascii=True, separators=(",", ":")).encode()
     if len(body) > MAX_BYTES:
-        raise InventoryError("Inventaire trop volumineux.")
+        raise InventoryError("Envoi trop volumineux.")
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                              urllib.request.HTTPSHandler(context=ssl.create_default_context(cadata=settings.get("ca") or None)), NoRedirect())
-        request = urllib.request.Request(settings["url"] + "/api/v1/appliance/inventory", body, {
+        request = urllib.request.Request(settings["url"] + path, body, {
             "Content-Type": "application/json", "X-Appliance": settings["link"], "Authorization": "Bearer " + settings["token"]}, method="POST")
         with opener.open(request, timeout=timeout) as reply:
             if reply.status != 200:
                 raise InventoryError("AkroSOC a répondu HTTP %d." % reply.status)
+            raw = reply.read(limit + 1)
+        if len(raw) > limit:
+            raise InventoryError("Réponse d'AkroSOC trop volumineuse.")
+        return json.loads(raw) if raw else None
     except urllib.error.HTTPError as error:
-        reasons = {401: "identifiant ou jeton refusé", 404: "AkroSOC est trop ancien, le mettre à jour en 0.8.0 ou plus", 400: "inventaire refusé"}
+        reasons = {401: "identifiant ou jeton refusé", 404: missing, 400: "données refusées"}
         raise InventoryError("AkroSOC : %s (HTTP %d)." % (reasons.get(error.code, "envoi refusé"), error.code)) from None
     except InventoryError:
         raise
     except ssl.SSLCertVerificationError:
         raise InventoryError("Certificat HTTPS d'AkroSOC non reconnu : ajouter son certificat ou sa CA.") from None
+    except json.JSONDecodeError:
+        raise InventoryError("Réponse d'AkroSOC illisible.") from None
     except (OSError, ValueError) as error:
         if isinstance(getattr(error, "reason", None), ssl.SSLCertVerificationError):
             raise InventoryError("Certificat HTTPS d'AkroSOC non reconnu : ajouter son certificat ou sa CA.") from None
