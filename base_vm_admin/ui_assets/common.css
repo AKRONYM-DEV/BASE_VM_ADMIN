@@ -95,6 +95,7 @@ section.admin-group { background:none; border:0; border-radius:0; padding:0; mar
 .admin-screen dl.kv { display:grid; grid-template-columns:minmax(120px,max-content) minmax(0,1fr); gap:6px 18px; margin:0 0 14px; font-size:.9rem; }
 .admin-screen dl.kv dt { color:var(--muted); }
 .admin-screen dl.kv dd { margin:0; overflow-wrap:anywhere; }
+.admin-screen dl.kv .tag { white-space:normal; }
 .admin-screen ul.checks-list { list-style:none; margin:0; padding:0; }
 .admin-screen ul.checks-list > li { padding:9px 0; border-bottom:1px solid var(--line); }
 .admin-screen ul.checks-list > li:last-child { border-bottom:0; }
