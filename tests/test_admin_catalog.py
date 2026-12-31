@@ -17,7 +17,7 @@ class Catalog(unittest.TestCase):
         self.assertEqual(len(acm),21)
         self.assertEqual(len(soc),18)
         ket=catalog.route_map("AKROKET")
-        self.assertEqual(set(ket),set(soc)|{"akrosoc","vault"})                    # toutes les briques d'AkroSOC, sa liaison et le coffre
+        self.assertEqual(set(ket),set(soc)|{"akrosoc","vault","mail"})             # toutes les briques d'AkroSOC, sa liaison, le coffre et la messagerie
         self.assertIn("edl",arp);self.assertIn("akrosoc",arp)
         self.assertIn("akrosoc",acm);self.assertNotIn("akrosoc",soc)
         for profile in (acm,soc):
